@@ -1,0 +1,13 @@
+# lafakingd — local HTTPS via Caddy internal CA (browser-trusted after installing root cert)
+# Production: replace `lafaking.local` with your domain (Caddy auto-provisions ACME certs).
+
+lafaking.local {
+	# wss upgrade passthrough for mosen-node tunnel (same origin, path-scoped)
+	reverse_proxy /api/v1/user-device/connect* lafakingd:8080
+	reverse_proxy lafakingd:8080
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+	}
+}
