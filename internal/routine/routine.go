@@ -51,6 +51,8 @@ type Scheduler struct {
 	exec     Executor
 	now      func() time.Time
 	running  map[string]bool // per-routine in-flight guard
+	persist  Persistence     // optional: save-on-mutation
+	leader   LeaderElector   // optional: multi-replica election
 }
 
 func NewScheduler(exec Executor, now func() time.Time) *Scheduler {
@@ -81,6 +83,7 @@ func (s *Scheduler) Add(r Routine) (*Routine, error) {
 	r.NextRunAt = s.now().Add(r.Interval)
 	stored := r
 	s.routines[r.ID] = &stored
+	s.savePersistLocked()
 	return &stored, nil
 }
 
@@ -123,6 +126,8 @@ func (s *Scheduler) Tick(ctx context.Context) int {
 		s.fire(ctx, r, now)
 		fired++
 	}
+	// book 后持久化
+	s.savePersist()
 	return fired
 }
 
@@ -182,6 +187,8 @@ func (s *Scheduler) book(r *Routine, mut func()) {
 }
 
 // Start launches the dispatch loop until ctx is cancelled.
+// 配置了 LeaderElector 时，非 leader 副本每 tick 只做一次尝试性续约竞争，
+// 不执行任何 routine。
 func (s *Scheduler) Start(ctx context.Context, tickEvery time.Duration) {
 	go func() {
 		tk := time.NewTicker(tickEvery)
@@ -191,10 +198,22 @@ func (s *Scheduler) Start(ctx context.Context, tickEvery time.Duration) {
 			case <-ctx.Done():
 				return
 			case <-tk.C:
-				s.Tick(ctx)
+				if s.isLeader(ctx) {
+					s.Tick(ctx)
+				}
 			}
 		}
 	}()
+}
+
+func (s *Scheduler) isLeader(ctx context.Context) bool {
+	s.mu.Lock()
+	e := s.leader
+	s.mu.Unlock()
+	if e == nil {
+		return true // 单副本默认
+	}
+	return e.TryAcquire(ctx)
 }
 
 // ---------- quiet hours ----------

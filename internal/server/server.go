@@ -65,6 +65,7 @@ type Server struct {
 	deliveries  *deliver.Store
 	routines    *routine.Scheduler
 	routineTick time.Duration
+	instanceID  string
 	mu          sync.Mutex
 	runs        map[string]*RunRecord
 }
@@ -102,6 +103,8 @@ func New(cfg Config) *Server {
 	}
 	s.routines = routine.NewScheduler(s.routineExecutor, nil)
 	s.routineTick = envRoutineTick()
+	s.instanceID = newID("i")
+	s.loadRoutines() // P3-1: 持久化挂载 + 启动恢复
 	s.bootstrap()
 	return s
 }
