@@ -31,6 +31,7 @@ type Routine struct {
 	LastStatus          string    `json:"lastStatus,omitempty"`
 	LastError           string    `json:"lastError,omitempty"`
 	ConsecutiveFailures int       `json:"consecutiveFailures"`
+	Paused              bool      `json:"paused"`
 }
 
 // Status values.
@@ -67,7 +68,10 @@ func NewScheduler(exec Executor, now func() time.Time) *Scheduler {
 	}
 }
 
-var ErrNotFound = errors.New("routine not found")
+var (
+	ErrNotFound        = errors.New("routine not found")
+	ErrInvalidInterval = errors.New("interval must be positive")
+)
 
 // Add registers a routine; first run is due after one full interval.
 func (s *Scheduler) Add(r Routine) (*Routine, error) {
@@ -114,6 +118,9 @@ func (s *Scheduler) Tick(ctx context.Context) int {
 	s.mu.Lock()
 	due := []*Routine{}
 	for _, r := range s.routines {
+		if r.Paused {
+			continue // 暂停的例程不参与调度
+		}
 		if !r.NextRunAt.After(now) && !s.running[r.ID] {
 			due = append(due, r)
 			s.running[r.ID] = true // claim before releasing the lock

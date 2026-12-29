@@ -79,6 +79,15 @@ func (s *Server) runAgent(spaceID, botID, input, source string) (*RunRecord, err
 	}
 	_, _ = s.deliveries.AppendCard(spaceID, botID, item)
 
+	// P3-3: run 记录持久化（PG 配置时；失败不影响响应）
+	if s.records != nil {
+		ctxSave, cancelSave := context.WithTimeout(context.Background(), 10*time.Second)
+		if err := s.records.Save(ctxSave, "run", run.ID, spaceID, botID, run); err != nil {
+			log.Printf("[lafakingd] run %s persist failed: %v", run.ID, err)
+		}
+		cancelSave()
+	}
+
 	return run, runErr
 }
 

@@ -59,9 +59,15 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version: "1.23" }
       - name: apply migrations
-        run: psql "$TEST_PG_DSN" -f migrations/001_init.sql
+        run: |
+          psql "$TEST_PG_DSN" -f migrations/001_init.sql
+          psql "$TEST_PG_DSN" -f migrations/002_server_records.sql
       - name: sandbox conformance + production cases (e2e)
         run: go test ./internal/sandbox/... -run 'Conformance|Production|Security' -v
+      - name: storepg records RLS (run/approval 持久化与跨空间隔离)
+        run: go test ./internal/storepg/ -run 'RecordStore' -v
+      - name: server with PG records (端到端 run 落库与重启可查)
+        run: go test ./internal/server/ -run 'TestServerPGRecords' -v
       - name: acceptance script (mosen-node 联调任务预留：需 HTTPS 域名)
         run: bash scripts/acceptance.sh || true
 
