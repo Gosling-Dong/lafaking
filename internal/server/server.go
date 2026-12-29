@@ -165,6 +165,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/deliveries/cards/dates", s.auth(s.handleListCardDates))
 	mux.HandleFunc("GET /api/v1/deliveries/pages", s.auth(s.handleListPages))
 	mux.HandleFunc("GET /api/v1/deliveries/pages/{id}", s.auth(s.handleGetPage))
+	mux.HandleFunc("GET /api/v1/deliveries/templates", s.auth(s.handleListTemplates))
+	mux.HandleFunc("POST /api/v1/deliveries/pages/render", s.auth(s.handleRenderPage))
+	mux.HandleFunc("POST /api/v1/handoff", s.auth(s.handleHandoff))
 	mux.Handle("GET /", http.FileServer(http.Dir(webDir())))
 	mux.Handle("GET /"+strings.TrimPrefix(protocol.UserDeviceConnectPath, "/"), s.hub.Handler()) // hub auths bearer token itself
 	return mux
