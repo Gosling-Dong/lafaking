@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -112,8 +114,38 @@ func (s *Server) routineExecutor(ctx context.Context, r routine.Routine) error {
 }
 
 // StartRoutines launches the scheduler loop (called by lafakingd main).
+// P3-1: 持久化（重启恢复）+ 多副本选主（Redis 锁；InMemory 单副本默认当选）。
 func (s *Server) StartRoutines(ctx context.Context) {
+	s.routines.SetLeaderElector(routine.NewLeaseElector(
+		leaseElectorStore(s), "leader-"+s.instanceID, 30*time.Second))
 	s.routines.Start(ctx, s.routineTick)
+}
+
+// leaseElectorStore picks the elector lock store: same backend as run leases
+// (Redis when configured) so multi-replica election is truly distributed.
+func leaseElectorStore(s *Server) routine.LockStore {
+	if s.cfg.RedisAddr != "" {
+		return lease.NewRedisStore(s.cfg.RedisAddr)
+	}
+	return lease.NewInMemoryStore()
+}
+
+// loadRoutines restores persisted routines at startup (best-effort).
+func (s *Server) loadRoutines() {
+	if s.cfg.DataRoot == "" {
+		return
+	}
+	st := routine.NewFileStore(filepath.Join(s.cfg.DataRoot, "routines.json"))
+	s.routines.AttachPersistence(st)
+	loaded, err := st.Load()
+	if err != nil {
+		log.Printf("[lafakingd] routine store corrupt, starting empty: %v", err)
+		return
+	}
+	if len(loaded) > 0 {
+		_ = s.routines.LoadAll(loaded)
+		log.Printf("[lafakingd] restored %d routine(s)", len(loaded))
+	}
 }
 
 // TickInterval reports the scheduler cadence (for startup logs).
