@@ -76,6 +76,8 @@ chk "pause" "True" "$(curl -s -X PATCH "$BASE/routines/$RT_ID" -H "$T" -H 'Conte
 chk "resume" "False" "$(curl -s -X PATCH "$BASE/routines/$RT_ID" -H "$T" -H 'Content-Type: application/json' -d '{"paused":false}' | jget "['paused']")"
 chk "rename" "改名了" "$(curl -s -X PATCH "$BASE/routines/$RT_ID" -H "$T" -H 'Content-Type: application/json' -d '{"name":"改名了"}' | jget "['name']")"
 chk "list 可见" "True" "$(curl -s "$BASE/routines" -H "$T" | python3 -c "import json,sys;print('$RT_ID' in [r['id'] for r in json.load(sys.stdin)])")"
+chk "例程运行历史 200" "200" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/routines/$RT_ID/runs" -H "$T")"
+chk "未知例程历史 404" "404" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/routines/rt-nonexistent/runs" -H "$T")"
 [ -f "$DATA/routines.json" ] && chk "routines.json 落盘" "yes" "yes" || chk "routines.json 落盘" "yes" "no"
 chk "delete" "$RT_ID" "$(curl -s -X DELETE "$BASE/routines/$RT_ID" -H "$T" | jget "['deleted']")"
 chk "delete 后 404" "404" "$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "$BASE/routines/$RT_ID" -H "$T" -H 'Content-Type: application/json' -d '{}')"
