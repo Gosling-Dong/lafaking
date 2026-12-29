@@ -46,6 +46,14 @@ type ChatRequest struct {
 	System    string
 	Messages  []Message
 	MaxTokens int64
+	// Tools is the catalog exposed to the provider (OpenAI-style function defs).
+	Tools []ToolDef
+}
+
+// ToolDef is the provider-facing tool descriptor.
+type ToolDef struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
 type ChatResponse struct {
@@ -174,10 +182,10 @@ func (l *Loop) Run(ctx context.Context, preTool PreToolHook, input string) (*Run
 			return res, ErrBudgetWall
 		}
 
-		resp, err := l.Provider.Complete(ctx, ChatRequest{System: l.System, Messages: msgs, MaxTokens: 4096})
+		resp, err := l.Provider.Complete(ctx, ChatRequest{System: l.System, Messages: msgs, MaxTokens: 4096, Tools: l.toolDefs()})
 		if err != nil {
 			// transient micro-retry (one shot, mirroring harness semantics)
-			resp, err = l.Provider.Complete(ctx, ChatRequest{System: l.System, Messages: msgs, MaxTokens: 4096})
+			resp, err = l.Provider.Complete(ctx, ChatRequest{System: l.System, Messages: msgs, MaxTokens: 4096, Tools: l.toolDefs()})
 			if err != nil {
 				res.StopReason = "error"
 				res.Steps = append(res.Steps, Step{Kind: "error", Err: err.Error(), At: time.Now()})
@@ -277,6 +285,15 @@ func mustJSON(v any) string {
 		return fmt.Sprintf("%v", v)
 	}
 	return string(b)
+}
+
+func (l *Loop) toolDefs() []ToolDef {
+	defs := make([]ToolDef, 0, len(l.Tools))
+	for _, t := range l.Tools {
+		defs = append(defs, ToolDef{Name: t.Name(), Description: t.Description()})
+	}
+	sort.Slice(defs, func(i, j int) bool { return defs[i].Name < defs[j].Name })
+	return defs
 }
 
 // ToolCatalog renders the tool list for prompts (sorted for cache friendliness).
