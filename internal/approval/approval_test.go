@@ -3,6 +3,7 @@ package approval
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -68,8 +69,9 @@ func TestConcurrentDecisions(t *testing.T) {
 
 func TestExpiry(t *testing.T) {
 	base := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
-	cur := base
-	s := NewStore(WithClock(func() time.Time { return cur }))
+	var cur atomic.Int64
+	cur.Store(base.UnixNano())
+	s := NewStore(WithClock(func() time.Time { return time.Unix(0, cur.Load()) }))
 	a := s.Create("sp", "b", "r", "lafa", "s", "", 100*time.Millisecond)
 
 	// waiting waiter must get ErrExpired after TTL
@@ -78,8 +80,7 @@ func TestExpiry(t *testing.T) {
 		_, err := s.Wait(context.Background(), a.ID)
 		errCh <- err
 	}()
-	cur = base.Add(time.Second)
-	time.Sleep(20 * time.Millisecond) // let janitor-free lazy path settle
+	cur.Store(base.Add(time.Second).UnixNano())
 	select {
 	case err := <-errCh:
 		if err != ErrExpired {

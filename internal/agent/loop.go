@@ -198,7 +198,7 @@ func (l *Loop) Run(ctx context.Context, preTool PreToolHook, input string) (*Run
 		}
 
 		if resp.ToolCall == nil {
-			msgs = append(msgs, Message{Role: RoleAssistant, Content: resp.Text})
+			// final answer: no further provider turns, so no need to extend msgs
 			res.Output = resp.Text
 			res.Steps = append(res.Steps, Step{Kind: "llm", Text: resp.Text, Usage: resp.Usage, At: time.Now()})
 			res.StopReason = "completed"

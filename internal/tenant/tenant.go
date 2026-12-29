@@ -6,7 +6,6 @@ package tenant
 
 import (
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -241,11 +240,6 @@ func (s *InMemoryStore) UserByToken(token string) (*User, error) {
 		return nil, ErrBadToken
 	}
 	return u, nil
-}
-
-// constant-time compare helper for future hashed user tokens
-func ctEqual(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 func hashSuffix(parts ...any) string {
