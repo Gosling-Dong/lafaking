@@ -34,6 +34,7 @@ func (s *Server) runAgent(spaceID, botID, input, source string) (*RunRecord, err
 	}
 
 	run := s.newRun(spaceID, botID, input)
+	run.Source = source
 	metrics.RunsTotal.Add(1)
 
 	// P1-2: per-bot exclusive execution lease (同一 bot 串行执行)

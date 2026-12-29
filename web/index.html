@@ -8,16 +8,20 @@
   :root { --bg:#f7f7f5; --card:#fff; --ink:#1c1c1c; --muted:#888; --accent:#2456e6; --ok:#0a7d43; --warn:#b3620a; --line:#e5e5e2; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.6 -apple-system,"PingFang SC",sans-serif; }
-  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
   header h1 { font-size:16px; margin:0; }
   header .tag { color:var(--muted); font-size:12px; }
-  main { max-width:860px; margin:20px auto; padding:0 16px; display:grid; gap:16px; }
+  nav { display:flex; gap:6px; margin-left:auto; }
+  nav button { background:transparent; color:var(--muted); border:1px solid transparent; padding:6px 12px; border-radius:8px; }
+  nav button.on { color:var(--accent); border-color:var(--accent); }
+  main { max-width:920px; margin:20px auto; padding:0 16px; display:grid; gap:16px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
-  .row { display:flex; gap:8px; margin-top:10px; }
-  input,select,textarea { border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; flex:1; }
+  .row { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+  input,select,textarea { border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; flex:1; min-width:120px; }
   button { border:0; background:var(--accent); color:#fff; border-radius:8px; padding:8px 16px; cursor:pointer; }
   button.ghost { background:transparent; color:var(--accent); border:1px solid var(--accent); }
   button.danger { background:#c22; }
+  button.small { padding:4px 10px; font-size:12px; }
   button:disabled { opacity:.5; cursor:default; }
   .step { padding:4px 0; border-bottom:1px dashed var(--line); font-size:13px; }
   .step:last-child { border-bottom:0; }
@@ -25,15 +29,31 @@
   .approval { border-left:3px solid var(--warn); padding-left:10px; margin:8px 0; }
   pre { background:#f0f0ee; border-radius:8px; padding:8px 10px; overflow:auto; font-size:12px; white-space:pre-wrap; }
   .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:11px; background:#eef2ff; color:var(--accent); }
+  .pill.gray { background:#f0f0ee; color:var(--muted); }
   .err { color:#c22; }
   .ok { color:var(--ok); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th,td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; }
+  .mono { font-family:ui-monospace,Menlo,monospace; font-size:12px; }
+  .hidden { display:none; }
 </style>
 </head>
 <body>
 <header>
-  <h1>🐂 lafaking</h1><span class="tag">持久化 AI 伙伴 · 多租户编排 · P0 骨架</span>
+  <h1>🐂 lafaking</h1><span class="tag">持久化 AI 伙伴 · 多租户编排控制台</span>
+  <nav>
+    <button data-tab="task" class="on">任务</button>
+    <button data-tab="routines">例程</button>
+    <button data-tab="runs">运行历史</button>
+    <button data-tab="handoff">交棒</button>
+    <button data-tab="metrics">指标</button>
+  </nav>
 </header>
 <main>
+
+<!-- ================= 任务 ================= -->
+<section id="tab-task">
   <div class="card">
     <b>发起任务</b>
     <div class="row">
@@ -54,27 +74,106 @@
     <b>执行证据链</b>
     <div id="steps"><span class="k">尚无运行记录</span></div>
   </div>
+</section>
+
+<!-- ================= 例程 ================= -->
+<section id="tab-routines" class="hidden">
+  <div class="card">
+    <b>新建例程</b>
+    <div class="row">
+      <select id="rtBot"></select>
+      <input id="rtName" placeholder="名称（如 每日巡检）" style="flex:.6"/>
+      <input id="rtInterval" placeholder="间隔（如 30m / 1h）" style="flex:.5"/>
+      <input id="rtPrompt" placeholder="触发提示词"/>
+      <button id="rtCreate">创建</button>
+    </div>
+    <div class="k" style="margin-top:6px">创建后按间隔自动触发 agent 运行；产出自动生成巡检卡与 Page 文档。支持静默时段（quietStart/quietEnd，0-23 时）。</div>
+    <div class="row">
+      <input id="rtQS" placeholder="静默开始(时)" style="flex:.3"/>
+      <input id="rtQE" placeholder="静默结束(时)" style="flex:.3"/>
+      <input id="rtRetries" placeholder="最大重试" style="flex:.3"/>
+    </div>
+  </div>
+  <div class="card">
+    <b>例程列表</b>
+    <div id="rtList"><span class="k">加载中…</span></div>
+  </div>
+  <div class="card">
+    <b>例程运行历史</b>
+    <div class="row"><select id="rtHistSel" style="flex:.4"></select><button class="ghost small" id="rtHistGo">查询</button></div>
+    <div id="rtHist"><span class="k">选择例程后查询</span></div>
+  </div>
+</section>
+
+<!-- ================= 运行历史 ================= -->
+<section id="tab-runs" class="hidden">
+  <div class="card">
+    <b>运行历史</b>
+    <div class="row"><input id="runsLimit" value="20" style="flex:.2"/><button class="ghost small" id="runsGo">刷新</button></div>
+    <div id="runsList"><span class="k">加载中…</span></div>
+  </div>
+</section>
+
+<!-- ================= 交棒 ================= -->
+<section id="tab-handoff" class="hidden">
+  <div class="card">
+    <b>节点 ⇄ 沙箱文件交棒</b>
+    <div class="row">
+      <select id="hoBot"></select>
+      <select id="hoDir" style="flex:.4">
+        <option value="pull">pull（节点 → 沙箱）</option>
+        <option value="push">push（沙箱 → 节点）</option>
+      </select>
+    </div>
+    <div class="row">
+      <input id="hoPaths" placeholder="文件路径，逗号分隔（如 report.md,data/x.json）"/>
+      <button id="hoGo">执行交棒</button>
+    </div>
+    <div class="k" style="margin-top:6px">交棒与执行共用 per-bot 租约；节点须在线且与 bot 绑定。路径钉在节点工作区内，越界路径将被拒绝。</div>
+    <div id="hoResult"></div>
+  </div>
+</section>
+
+<!-- ================= 指标 ================= -->
+<section id="tab-metrics" class="hidden">
+  <div class="card">
+    <b>Prometheus 指标 <button class="ghost small" id="mGo" style="float:right">刷新</button></b>
+    <pre id="metricsBody" class="mono">加载中…</pre>
+  </div>
+</section>
+
 </main>
 <script>
 const TOKEN = localStorage.getItem("lafaking_token") || "dev-root";
 const H = { "X-Lafaking-Token": TOKEN, "Content-Type": "application/json" };
 const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
 async function api(method, path, body) {
   const r = await fetch(path, { method, headers: H, body: body ? JSON.stringify(body) : undefined });
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.error || r.status);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((j && j.error) || r.status);
   return j;
 }
 
+// ---------- 页签 ----------
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll("main section").forEach(s => s.classList.add("hidden"));
+  $("tab-" + b.dataset.tab).classList.remove("hidden");
+  ({ task: loadTaskPage, routines: loadRoutines, runs: loadRuns, handoff: loadHandoff, metrics: loadMetrics })[b.dataset.tab]();
+});
+
+// ---------- 任务页 ----------
+let BOTS = [];
 async function loadBots() {
   try {
-    const bots = await api("GET", "/api/v1/bots");
-    $("bot").innerHTML = bots.map(b => `<option value="${b.id}">${b.name}（${b.approvalMode}）</option>`).join("");
+    BOTS = await api("GET", "/api/v1/bots");
+    const opts = BOTS.map(b => `<option value="${esc(b.id)}">${esc(b.name)}（${esc(b.approvalMode)}）</option>`).join("");
+    $("bot").innerHTML = opts; $("rtBot").innerHTML = opts; $("hoBot").innerHTML = opts;
   } catch (e) { $("steps").innerHTML = `<span class="err">加载失败：${e.message}（默认 token dev-root）</span>`; }
 }
-
-function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function loadTaskPage() { loadApprovals(); }
 
 async function loadApprovals() {
   const list = await api("GET", "/api/v1/approvals").catch(() => []);
@@ -94,8 +193,8 @@ async function loadApprovals() {
 
 async function decide(id, approve) {
   await api("POST", `/api/v1/approvals/${id}/decide`, { approve });
-  document.getElementById("ap-" + id).querySelector(".row").innerHTML =
-    `<span class="${approve ? "ok" : "err"}">已${approve ? "放行" : "拒绝"}（run 继续推进）</span>`;
+  const el = document.getElementById("ap-" + id);
+  if (el) el.querySelector(".row").innerHTML = `<span class="${approve ? "ok" : "err"}">已${approve ? "放行" : "拒绝"}（run 继续推进）</span>`;
   setTimeout(loadApprovals, 500);
 }
 
@@ -103,10 +202,8 @@ async function run() {
   const btn = $("go"); btn.disabled = true;
   const bot = $("bot").value, input = $("input").value.trim();
   $("steps").innerHTML = `<span class="k">运行中…（Ask 审批会阻塞本请求，请在上方拍板）</span>`;
-  try {
-    const res = await api("POST", "/api/v1/runs", { botId: bot, input });
-    renderRun(res);
-  } catch (e) { $("steps").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  try { renderRun(await api("POST", "/api/v1/runs", { botId: bot, input })); }
+  catch (e) { $("steps").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
   btn.disabled = false;
   loadApprovals();
 }
@@ -124,11 +221,123 @@ function renderRun(res) {
     ${rows}
     ${res.output ? `<pre>${esc(res.output)}</pre>` : ""}`;
 }
-
 $("go").onclick = run;
 $("input").addEventListener("keydown", e => { if (e.key === "Enter") run(); });
+
+// ---------- 例程页 ----------
+async function loadRoutines() {
+  try {
+    const list = await api("GET", "/api/v1/routines");
+    $("rtList").innerHTML = list.length ? `<table>
+      <tr><th>名称</th><th>间隔</th><th>状态</th><th>下次触发</th><th>连续失败</th><th></th></tr>
+      ${list.map(r => `<tr>
+        <td>${esc(r.name || "(未命名)")}<div class="k mono">${esc(r.id)}</div></td>
+        <td class="mono">${(r.interval/1e9/60).toFixed(0)}m</td>
+        <td>${r.paused ? '<span class="pill gray">已暂停</span>' : '<span class="pill">运行中</span>'}</td>
+        <td class="mono">${esc((r.nextRunAt||"").slice(11,19))}</td>
+        <td>${r.consecutiveFailures || 0}</td>
+        <td>
+          ${r.paused
+            ? `<button class="ghost small" onclick="rtOp('${esc(r.id)}','resume')">恢复</button>`
+            : `<button class="ghost small" onclick="rtOp('${esc(r.id)}','pause')">暂停</button>`}
+          <button class="danger small" onclick="rtDel('${esc(r.id)}')">删除</button>
+          <button class="ghost small" onclick="rtHist('${esc(r.id)}')">历史</button>
+        </td></tr>`).join("")}</table>`
+      : '<span class="k">暂无例程，先在上方创建</span>';
+    $("rtHistSel").innerHTML = list.map(r => `<option value="${esc(r.id)}">${esc(r.name || r.id)}</option>`).join("");
+  } catch (e) { $("rtList").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+
+async function rtCreate() {
+  const body = {
+    botId: $("rtBot").value, name: $("rtName").value.trim(),
+    prompt: $("rtPrompt").value.trim(), interval: $("rtInterval").value.trim(),
+  };
+  if ($("rtQS").value !== "") body.quietStart = +$("rtQS").value;
+  if ($("rtQE").value !== "") body.quietEnd = +$("rtQE").value;
+  if ($("rtRetries").value !== "") body.maxRetries = +$("rtRetries").value;
+  try { await api("POST", "/api/v1/routines", body); loadRoutines(); }
+  catch (e) { $("rtList").innerHTML = `<span class="err">创建失败：${esc(e.message)}</span>`; }
+}
+$("rtCreate").onclick = rtCreate;
+
+async function rtOp(id, op) {
+  await api("PATCH", `/api/v1/routines/${id}`, { paused: op === "pause" });
+  loadRoutines();
+}
+async function rtDel(id) {
+  if (!confirm("确认删除该例程？")) return;
+  await api("DELETE", `/api/v1/routines/${id}`);
+  loadRoutines();
+}
+
+async function rtHist(id) {
+  id = id || $("rtHistSel").value;
+  if (!id) return;
+  $("rtHist").innerHTML = '<span class="k">查询中…</span>';
+  try {
+    const runs = await api("GET", `/api/v1/routines/${id}/runs?limit=20`);
+    $("rtHist").innerHTML = runs.length ? `<table>
+      <tr><th>run</th><th>输入</th><th>终态</th><th>tokens</th><th>时间</th></tr>
+      ${runs.map(r => `<tr>
+        <td class="mono">${esc(r.id)}</td>
+        <td>${esc(String(r.input||"").slice(0,40))}</td>
+        <td>${r.stopReason === "completed" ? `<span class="ok">${esc(r.stopReason)}</span>` : `<span class="err">${esc(r.stopReason||"-")}</span>`}</td>
+        <td class="mono">${r.usage?.inputTokens ?? 0}+${r.usage?.outputTokens ?? 0}</td>
+        <td class="mono">${esc((r.createdAt||"").slice(0,19))}</td></tr>`).join("")}</table>`
+      : '<span class="k">该例程尚未触发过运行</span>';
+  } catch (e) { $("rtHist").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+$("rtHistGo").onclick = () => rtHist();
+
+// ---------- 运行历史页 ----------
+async function loadRuns() {
+  const limit = (+$("runsLimit").value) || 20;
+  $("runsList").innerHTML = '<span class="k">加载中…</span>';
+  try {
+    const runs = await api("GET", `/api/v1/runs?limit=${limit}`);
+    $("runsList").innerHTML = runs.length ? `<table>
+      <tr><th>run</th><th>bot</th><th>来源</th><th>输入</th><th>终态</th><th>tokens</th></tr>
+      ${runs.map(r => `<tr>
+        <td class="mono">${esc(r.id)}</td>
+        <td>${esc(r.botId)}</td>
+        <td>${esc(r.source ? (r.source.startsWith("routine:") ? "例程 " + esc(r.source.slice(8)) : esc(r.source)) : "手动")}</td>
+        <td>${esc(String(r.input||"").slice(0,40))}</td>
+        <td>${r.stopReason === "completed" ? `<span class="ok">${esc(r.stopReason)}</span>` : `<span class="err">${esc(r.stopReason||"-")}</span>`}</td>
+        <td class="mono">${r.usage?.inputTokens ?? 0}+${r.usage?.outputTokens ?? 0}</td></tr>`).join("")}</table>`
+      : '<span class="k">暂无运行记录</span>';
+  } catch (e) { $("runsList").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+$("runsGo").onclick = loadRuns;
+
+// ---------- 交棒页 ----------
+function loadHandoff() {}
+$("hoGo").onclick = async () => {
+  const paths = $("hoPaths").value.split(",").map(s => s.trim()).filter(Boolean);
+  $("hoResult").innerHTML = '<span class="k">交棒中…</span>';
+  try {
+    const rep = await api("POST", "/api/v1/handoff", {
+      botId: $("hoBot").value, direction: $("hoDir").value, paths,
+    });
+    $("hoResult").innerHTML = `
+      <div class="ok">✓ 拷贝 ${rep.copied?.length ?? 0} 个文件</div>
+      ${(rep.copied||[]).map(f => `<div class="step mono">${esc(f)}</div>`).join("")}
+      ${(rep.skipped||[]).map(s => `<div class="step">⤼ ${esc(s.path)}：${esc(s.reason)}</div>`).join("")}
+      ${(rep.errors||[]).map(e => `<div class="step err">⚠ ${esc(e)}</div>`).join("")}`;
+  } catch (e) { $("hoResult").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+
+// ---------- 指标页 ----------
+async function loadMetrics() {
+  try {
+    const r = await fetch("/metrics");
+    $("metricsBody").textContent = await r.text();
+  } catch (e) { $("metricsBody").textContent = "加载失败：" + e.message; }
+}
+$("mGo").onclick = loadMetrics;
+
 loadBots(); loadApprovals();
-setInterval(loadApprovals, 3000);
+setInterval(() => { if (!$("tab-task").classList.contains("hidden")) loadApprovals(); }, 3000);
 </script>
 </body>
 </html>
