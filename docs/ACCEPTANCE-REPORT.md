@@ -39,3 +39,13 @@
 2. OpenAI 兼容 provider 传输层未接线（Key 留空按约定走 mock；接线为 P1 第一项）。
 3. 执行租约（本地节点⇄沙箱交棒）仅有 Redis 数据结构预留与 ARCHITECTURE 设计，代码为 P1 起步项。
 4. `-race` 下 storepg 依赖 TEST_PG_DSN，本地 SKIP 属预期。
+
+## 5. P1 阶段验证记录
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| P1-1 OpenAI 兼容 provider | ✅ | `provider_openai_test.go`：请求形状/鉴权/模型/tools 断言、tool_calls 解析、非 200/空 choices 错误路径、Loop 端到端（fake LLM 驱动真实 echo 工具） |
+| P1-2 执行租约 | ✅ | `lease_test.go`：互斥、释放重取、TTL 接管、16 并发唯一获胜者、沙箱⇄沙箱交棒回环；API 层 409 冲突（holder 暴露）+ 并发 run 串行化 |
+| P1-3 Routines | ✅ | `routine_test.go`：窗口幂等（同窗重复 tick 不触发）、指数退避重试（1+2 次）后 failed、成功恢复复位、静默时段跳过并重排（跨午夜）、8 并发 tick 零重叠 |
+| P1-4 Cards/Pages | ✅ | `deliver_test.go` + API 测试：卡片合并追加、日期列表、跨空间过滤、XSS 转义、Markdown 结构渲染、meta 权限 403 |
+| 全量回归 | ✅ | `go test ./internal/... -race` 14 包全绿；`go vet ./...` 干净；覆盖率 76.1%（≥70%） |

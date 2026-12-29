@@ -27,6 +27,26 @@ docker compose up -d          # postgres + redis + lafakingd + caddy(HTTPS)
 - Caddy 本地 TLS：`deploy/Caddyfile`（默认 `lafaking.local`，需 `/etc/hosts` 指向 127.0.0.1）
 - 数据库迁移：`migrations/001_init.sql`（启动时自动执行，含 RLS）
 
+## P1 核心 API（租约 / 例程 / 交付）
+
+```bash
+# 例程（interval 调度 + 幂等 lastRun + 失败重试 + 静默时段）
+POST /api/v1/routines  {"botId":"demo","prompt":"巡检节点状态","interval":"30m","quietStart":23,"quietEnd":7,"maxRetries":2}
+GET  /api/v1/routines
+
+# 交付物（每日巡检卡 + Markdown→HTML Pages）
+GET  /api/v1/deliveries/cards?botId=demo[&date=YYYY-MM-DD]
+GET  /api/v1/deliveries/cards/dates?botId=demo
+GET  /api/v1/deliveries/pages?botId=demo
+GET  /api/v1/deliveries/pages/{id}      # 渲染后的 HTML
+
+# 执行租约：同一 bot 串行执行；冲突返回 409（holder 随错误信息暴露）
+POST /api/v1/runs -> 409 {"error":"bot busy: another run holds the execution lease (holder=run:xxx)"}
+```
+
+- LLM：设置 `LAFACING_LLM_BASE_URL`/`LAFACING_LLM_API_KEY`/`LAFACING_LLM_MODEL` 即接入 OpenAI 兼容 provider（含 tool_calls）；留空保持 mock。
+- 租约存储：设置 `LAFACING_REDIS_ADDR` 启用 Redis 分布式租约（SET NX PX + Lua），留空用进程内实现。
+
 ## 节点联调（官方 mosen-node）
 
 ```bash

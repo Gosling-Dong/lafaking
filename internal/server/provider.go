@@ -48,13 +48,3 @@ func summarize(content string) string {
 	}
 	return content
 }
-
-// OpenAICompatProvider is a minimal /chat/completions client (tool calling
-// arrives in P1; P0 uses mock for full-loop testing without keys).
-type OpenAICompatProvider struct{ cfg Config }
-
-func (p *OpenAICompatProvider) Complete(_ context.Context, req agent.ChatRequest) (agent.ChatResponse, error) {
-	// Placeholder: wire HTTP call in P1. Failing closed avoids silently
-	// pretending to call a real LLM without a wired transport.
-	return agent.ChatResponse{}, errLLMNotWired
-}

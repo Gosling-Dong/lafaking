@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -15,9 +16,12 @@ import (
 
 	"github.com/Gosling-Dong/lafaking/internal/agent"
 	"github.com/Gosling-Dong/lafaking/internal/approval"
+	"github.com/Gosling-Dong/lafaking/internal/deliver"
 	"github.com/Gosling-Dong/lafaking/internal/gateway"
+	"github.com/Gosling-Dong/lafaking/internal/lease"
 	"github.com/Gosling-Dong/lafaking/internal/memory"
 	"github.com/Gosling-Dong/lafaking/internal/protocol"
+	"github.com/Gosling-Dong/lafaking/internal/routine"
 	"github.com/Gosling-Dong/lafaking/internal/sandbox"
 	"github.com/Gosling-Dong/lafaking/internal/tenant"
 	"github.com/Gosling-Dong/lafaking/internal/tools"
@@ -32,6 +36,8 @@ type Config struct {
 	OpenAICompatAPIKey  string
 	OpenAICompatModel   string
 	ApprovalTTL         time.Duration
+	// RedisAddr enables the distributed lease store (empty => in-memory).
+	RedisAddr string
 }
 
 type RunRecord struct {
@@ -48,15 +54,19 @@ type RunRecord struct {
 }
 
 type Server struct {
-	cfg       Config
-	store     *tenant.InMemoryStore
-	hub       *gateway.Hub
-	approvals *approval.Store
-	memory    *memory.Store
-	sbxPool   *tools.SandboxPool
-	provider  agent.Provider
-	mu        sync.Mutex
-	runs      map[string]*RunRecord
+	cfg         Config
+	store       *tenant.InMemoryStore
+	hub         *gateway.Hub
+	approvals   *approval.Store
+	memory      *memory.Store
+	sbxPool     *tools.SandboxPool
+	provider    agent.Provider
+	leases      *lease.Manager
+	deliveries  *deliver.Store
+	routines    *routine.Scheduler
+	routineTick time.Duration
+	mu          sync.Mutex
+	runs        map[string]*RunRecord
 }
 
 // tokenAdapter adapts tenant.DeviceAuth to gateway.DeviceAuth.
@@ -84,6 +94,14 @@ func New(cfg Config) *Server {
 	// per-agent isolated sandbox pool (in-memory provider; Docker adapter via env in deploy)
 	s.sbxPool = tools.NewSandboxPool(sandbox.NewInMemoryProvider())
 	s.provider = NewProvider(cfg)
+	s.deliveries = deliver.NewStore(cfg.DataRoot)
+	if cfg.RedisAddr != "" {
+		s.leases = lease.NewManager(lease.NewRedisStore(cfg.RedisAddr), 0)
+	} else {
+		s.leases = lease.NewManager(lease.NewInMemoryStore(), 0)
+	}
+	s.routines = routine.NewScheduler(s.routineExecutor, nil)
+	s.routineTick = envRoutineTick()
 	s.bootstrap()
 	return s
 }
@@ -141,6 +159,12 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/devices", s.auth(s.handleIssueDevice))
 	mux.HandleFunc("DELETE /api/v1/devices/{id}", s.auth(s.handleRevokeDevice))
 	mux.HandleFunc("GET /api/v1/nodes", s.auth(s.handleNodes))
+	mux.HandleFunc("POST /api/v1/routines", s.auth(s.handleCreateRoutine))
+	mux.HandleFunc("GET /api/v1/routines", s.auth(s.handleListRoutines))
+	mux.HandleFunc("GET /api/v1/deliveries/cards", s.auth(s.handleGetCard))
+	mux.HandleFunc("GET /api/v1/deliveries/cards/dates", s.auth(s.handleListCardDates))
+	mux.HandleFunc("GET /api/v1/deliveries/pages", s.auth(s.handleListPages))
+	mux.HandleFunc("GET /api/v1/deliveries/pages/{id}", s.auth(s.handleGetPage))
 	mux.Handle("GET /", http.FileServer(http.Dir(webDir())))
 	mux.Handle("GET /"+strings.TrimPrefix(protocol.UserDeviceConnectPath, "/"), s.hub.Handler()) // hub auths bearer token itself
 	return mux
@@ -195,28 +219,15 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		s.apiError(w, http.StatusBadRequest, "botId and input required")
 		return
 	}
-	bot, err := s.store.GetBot(u.SpaceID, req.BotID)
-	if err != nil {
+	if _, err := s.store.GetBot(u.SpaceID, req.BotID); err != nil {
 		s.apiError(w, http.StatusForbidden, err.Error())
 		return
 	}
-	run := s.newRun(u.SpaceID, req.BotID, req.Input)
-
-	loop := s.buildLoop(u.SpaceID, bot, run.ID)
-	pre := s.preToolHook(u.SpaceID, bot, run.ID)
-	ctx, cancel := context.WithTimeout(r.Context(), loop.Budget.MaxWall+30*time.Second)
-	defer cancel()
-
-	res, runErr := loop.Run(ctx, pre, req.Input)
-	run.Steps = res.Steps
-	run.Output = res.Output
-	run.StopReason = res.StopReason
-	run.Usage = res.Usage
-	run.CostUSD = res.CostUSD
-	s.mu.Lock()
-	s.runs[run.ID] = run
-	s.mu.Unlock()
-
+	run, runErr := s.runAgent(u.SpaceID, req.BotID, req.Input, "run")
+	if errors.Is(runErr, errBotBusy) {
+		s.apiError(w, http.StatusConflict, runErr.Error())
+		return
+	}
 	status := http.StatusOK
 	if runErr != nil {
 		status = http.StatusUnprocessableEntity
