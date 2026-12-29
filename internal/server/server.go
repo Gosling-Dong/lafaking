@@ -51,6 +51,7 @@ type RunRecord struct {
 	Input      string       `json:"input"`
 	Output     string       `json:"output,omitempty"`
 	StopReason string       `json:"stopReason,omitempty"`
+	Source     string       `json:"source,omitempty"` // "run" | "routine:<id>" | "handoff-…"
 	Steps      []agent.Step `json:"steps,omitempty"`
 	Usage      agent.Usage  `json:"usage"`
 	CostUSD    float64      `json:"costUsd"`
@@ -181,6 +182,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/routines", s.auth(s.handleListRoutines))
 	mux.HandleFunc("PATCH /api/v1/routines/{id}", s.auth(s.handleUpdateRoutine))
 	mux.HandleFunc("DELETE /api/v1/routines/{id}", s.auth(s.handleDeleteRoutine))
+	mux.HandleFunc("GET /api/v1/routines/{id}/runs", s.auth(s.handleListRoutineRuns))
 	mux.HandleFunc("GET /api/v1/deliveries/cards", s.auth(s.handleGetCard))
 	mux.HandleFunc("GET /api/v1/deliveries/cards/dates", s.auth(s.handleListCardDates))
 	mux.HandleFunc("GET /api/v1/deliveries/pages", s.auth(s.handleListPages))

@@ -1,9 +1,12 @@
-// manage_api.go exposes routine lifecycle over REST (PATCH/DELETE).
+// manage_api.go exposes routine lifecycle over REST (PATCH/DELETE) and
+// per-routine run history.
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/Gosling-Dong/lafaking/internal/routine"
@@ -141,4 +144,61 @@ func (s *Server) handleDeleteRoutine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]string{"deleted": id})
+}
+
+// handleListRoutineRuns: GET /api/v1/routines/{id}/runs — 该例程触发的运行历史。
+// RunRecord.Source 形如 "routine:<id>"；内存与 PG 双通道过滤。
+func (s *Server) handleListRoutineRuns(w http.ResponseWriter, r *http.Request) {
+	u := userOf(r)
+	id := r.PathValue("id")
+	cur, ok := s.routines.Get(id)
+	if !ok {
+		s.apiError(w, http.StatusNotFound, "routine not found")
+		return
+	}
+	if cur.SpaceID != u.SpaceID {
+		s.apiError(w, http.StatusForbidden, "routine belongs to another space")
+		return
+	}
+	prefix := "routine:" + id
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+
+	if s.records == nil {
+		out := []*RunRecord{}
+		s.mu.Lock()
+		for _, run := range s.runs {
+			if run.SpaceID == u.SpaceID && run.Source == prefix {
+				out = append(out, run)
+			}
+		}
+		s.mu.Unlock()
+		if limit > 0 && len(out) > limit {
+			out = out[:limit]
+		}
+		writeJSON(w, 200, out)
+		return
+	}
+
+	metas, err := s.records.List(context.Background(), u.SpaceID, "run", 0)
+	if err != nil {
+		s.apiError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := []map[string]any{}
+	for _, m := range metas {
+		var run RunRecord
+		found, err := s.records.Get(context.Background(), u.SpaceID, "run", m.ID, &run)
+		if err != nil || !found || run.SpaceID != u.SpaceID || run.Source != prefix {
+			continue
+		}
+		out = append(out, map[string]any{
+			"id": run.ID, "botId": run.BotID, "input": run.Input, "output": run.Output,
+			"stopReason": run.StopReason, "usage": run.Usage, "costUsd": run.CostUSD,
+			"createdAt": run.CreatedAt, "stepsCount": len(run.Steps),
+		})
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	writeJSON(w, 200, out)
 }

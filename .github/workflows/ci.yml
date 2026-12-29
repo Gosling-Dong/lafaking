@@ -78,6 +78,22 @@ jobs:
       - name: acceptance script (mosen-node 联调任务预留：需 HTTPS 域名)
         run: bash scripts/acceptance.sh || true
 
+  e2e-leader:
+    # 多副本选主：双实例共享 Redis 锁，唯一 leader 触发例程，杀 leader 后接管
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.23" }
+      - name: leader election e2e (A 领导触发 / B 零触发 / A 挂 B 接管)
+        run: |
+          go build -o /tmp/lafakingd ./cmd/lafakingd
+          bash scripts/e2e-leader.sh 18300
+
   node-pairing:
     # A1：官方 mosen-node 连接自建 WSS 网关联调（loopback ws 允许明文）
     runs-on: ubuntu-latest
