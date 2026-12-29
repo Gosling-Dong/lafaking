@@ -210,8 +210,6 @@ func (s *Store) ListPages(spaceID, botID string) ([]map[string]string, error) {
 	return out, nil
 }
 
-var pageIDRe = regexp.MustCompile(`[^a-z0-9]+`)
-
 func newPageID() string {
 	var rnd [4]byte
 	_, _ = rand.Read(rnd[:])

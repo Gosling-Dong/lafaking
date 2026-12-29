@@ -249,14 +249,6 @@ func (s *Server) handleGetPage(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(p.HTML))
 }
 
-// envLeaseStore picks Redis when configured, else in-memory.
-func envLeaseStore() lease.Store {
-	if addr := os.Getenv("LAFACING_REDIS_ADDR"); addr != "" {
-		return lease.NewRedisStore(addr)
-	}
-	return lease.NewInMemoryStore()
-}
-
 // routineTickEnv lets ops tune tick cadence (default 15s).
 func envRoutineTick() time.Duration {
 	if v := os.Getenv("LAFACING_ROUTINE_TICK_SEC"); v != "" {
