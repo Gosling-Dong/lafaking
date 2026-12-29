@@ -159,8 +159,8 @@ func TestSandboxExecuteTool(t *testing.T) {
 	if _, err := tool.Execute(context.Background(), map[string]any{"argv": []string{"echo", "again"}}); err != nil {
 		t.Fatal(err)
 	}
-	if len(pool.mu) != 1 {
-		t.Fatalf("pool must hold exactly one computer for botSbx, got %d", len(pool.mu))
+	if len(pool.refs) != 1 {
+		t.Fatalf("pool must hold exactly one computer for botSbx, got %d", len(pool.refs))
 	}
 }
 

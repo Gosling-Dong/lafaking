@@ -44,6 +44,14 @@ GET  /api/v1/deliveries/pages/{id}      # 渲染后的 HTML
 POST /api/v1/runs -> 409 {"error":"bot busy: another run holds the execution lease (holder=run:xxx)"}
 ```
 
+# 交棒（节点⇄沙箱文件级，per-bot 租约互斥）
+POST /api/v1/handoff  {"botId":"demo","direction":"pull","paths":["notes/state.md"]}
+# direction: pull (node→sandbox) | push (sandbox→node)；路径守卫：工作区相对 + 凭证黑名单 + 1MiB 上限
+
+# Pages 模板化
+GET  /api/v1/deliveries/templates                      # daily-inspection / run-evidence
+POST /api/v1/deliveries/pages/render {"botId":"demo","template":"daily-inspection","date":"2026-12-29"(可选)}
+
 - LLM：设置 `LAFACING_LLM_BASE_URL`/`LAFACING_LLM_API_KEY`/`LAFACING_LLM_MODEL` 即接入 OpenAI 兼容 provider（含 tool_calls）；留空保持 mock。
 - 租约存储：设置 `LAFACING_REDIS_ADDR` 启用 Redis 分布式租约（SET NX PX + Lua），留空用进程内实现。
 

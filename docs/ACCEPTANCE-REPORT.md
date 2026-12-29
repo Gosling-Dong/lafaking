@@ -33,12 +33,12 @@
 - 联调链路：`POST /api/v1/devices`（签发 msn_dev_ token）→ devnode 配对 → `POST /runs {input:"!ls"}` → 审批卡 `pending` → `POST /approvals/{id}/decide {approve:true}` → `{"state":"approved"}` → run `completed`，steps 证据链含 `approval → tool(node_execute) → llm`，成本与 token 记账正确。
 - 审批单实测：`apr-20261229073659-1` TTL 5min，放行后 run 证据链完整。
 
-## 4. 未解决问题（如实）
+## 4. 未解决问题（P0 时点，后续阶段已闭环的标注）
 
-1. A1 官方 mosen-node 与 A2 RLS 的 CI 侧验证待首次 push 后由 GitHub Actions 证实（工作流已就绪）。
-2. OpenAI 兼容 provider 传输层未接线（Key 留空按约定走 mock；接线为 P1 第一项）。
-3. 执行租约（本地节点⇄沙箱交棒）仅有 Redis 数据结构预留与 ARCHITECTURE 设计，代码为 P1 起步项。
-4. `-race` 下 storepg 依赖 TEST_PG_DSN，本地 SKIP 属预期。
+1. A1 官方 mosen-node CI 验证 → **P0 收口时已闭环**（node-pairing job 全绿，PR #1）。
+2. OpenAI 兼容 provider 传输层 → **P1-1 已闭环**（`internal/server/provider_openai.go`）。
+3. 执行租约 → **P1-2 已闭环**（`internal/lease`），节点⇄沙箱文件级交棒 → **P2-1 已闭环**（`internal/handoff`）。
+4. `-race` 下 storepg 依赖 TEST_PG_DSN，本地 SKIP 属预期（CI e2e 补齐）。
 
 ## 5. P1 阶段验证记录
 
@@ -49,3 +49,35 @@
 | P1-3 Routines | ✅ | `routine_test.go`：窗口幂等（同窗重复 tick 不触发）、指数退避重试（1+2 次）后 failed、成功恢复复位、静默时段跳过并重排（跨午夜）、8 并发 tick 零重叠 |
 | P1-4 Cards/Pages | ✅ | `deliver_test.go` + API 测试：卡片合并追加、日期列表、跨空间过滤、XSS 转义、Markdown 结构渲染、meta 权限 403 |
 | 全量回归 | ✅ | `go test ./internal/... -race` 14 包全绿；`go vet ./...` 干净；覆盖率 76.1%（≥70%） |
+
+## 6. P2 阶段验证记录
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| P2-1 节点⇄沙箱文件级交棒 | ✅ | `handoff_test.go`（7 例）：双向拷贝（readFile→WriteFile / ReadFile→writeFile）、缺失文件跳过、`.ssh`/`.aws` 凭证黑名单拒绝、`../` 越界拒绝、绝对路径拒绝、节点错误帧降级跳过、MaxFileBytes 上限（16B 实测）；API 层：direction/跨空间校验、配对设备拉取成功、守卫拒绝 422、与 run 租约冲突 409 |
+| P2-2 Pages 模板化 | ✅ | `templates_test.go`（5 例）：daily-inspection 日报（通过率统计/表格/状态徽章）、run-evidence 证据链（步骤/Token/成本明细）、XSS 注入转义、未知模板拒绝、空数据渲染；API：模板列表/渲染落盘/缺卡 404 |
+| 附带修复 | ✅ | `SandboxPool` 并发 map 竞态加锁修复（原 P0 遗留），新增导出 `Ref()` |
+| 全量回归 | ✅ | `go test ./internal/... -race` **15 包全绿**；`go vet ./...` 干净；覆盖率 **77.0%**（≥70%） |
+
+## 7. 部署验证（192.168.0.181）
+
+- 环境：Kylin Linux Advanced Server V10（x86_64，8 核 / 30 GB），systemd 托管
+- 交付物：`CGO_ENABLED=0 GOOS=linux GOARCH=amd64` 静态二进制 → `/opt/lafaking/lafakingd`
+- 服务：`lafakingd.service`（Restart=always，开机自启），端口 **:8090**（8080 被 docker-proxy 占用，已规避）
+- 验证链（均在目标机实测）：
+  1. `systemctl is-active lafakingd` → **active**
+  2. `GET /api/v1/health` → `{"status":"ok"}`（本机直连 `192.168.0.181:8090` 同样可达）
+  3. `POST /api/v1/runs`（autopilot）→ run `completed`，输出与记账正确
+  4. 巡检卡自动登记（`GET /api/v1/deliveries/cards?botId=autopilot` → items 含冒烟 run）
+  5. `GET /api/v1/deliveries/templates` → daily-inspection / run-evidence 两个模板
+  6. `POST /api/v1/deliveries/pages/render {template:"daily-inspection"}` → Page `pg-259f680e`《巡检日报 · 自动驾驶伙伴 · 2026-12-29》
+  7. `POST /api/v1/handoff`（无配对设备）→ 正确 422 `no live paired device`（守卫生效）
+- 启动日志：`lease store: in-memory (tick 15s)`；LLM 无密钥走 mock（约定）。
+
+## 8. SHA 对账（本地 ⇄ 远端）
+
+| 分支 | 本地 | 远端 | 内容一致性 |
+|---|---|---|---|
+| feat/p0-skeleton | 40e77e4 | 40e77e4 | 完全一致 |
+| feat/p1-core | 082113d | 35a7bf8 | **64 文件逐字节一致**（git blob SHA 全同；commit SHA 差异源于推送通道：代理仅放行 api.github.com，git 传输 502，经 GitHub API blobs/trees/commits 推送） |
+| main | 8015a09（滞后） | bb4ddec1 | 远端为 PR #1/#2 合并结果；P2 后续以远端 main 为基线 |

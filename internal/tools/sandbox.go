@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/Gosling-Dong/lafaking/internal/sandbox"
 )
@@ -12,17 +13,21 @@ import (
 // isolation: dedicated instance + workspace namespace), reusing it across runs.
 type SandboxPool struct {
 	Provider sandbox.SandboxProvider
-	mu       map[string]sandbox.ComputerRef
+	mu       sync.Mutex
+	refs     map[string]sandbox.ComputerRef
 }
 
 func NewSandboxPool(p sandbox.SandboxProvider) *SandboxPool {
-	return &SandboxPool{Provider: p, mu: map[string]sandbox.ComputerRef{}}
+	return &SandboxPool{Provider: p, refs: map[string]sandbox.ComputerRef{}}
 }
 
 func (p *SandboxPool) get(ctx context.Context, botID string) (sandbox.ComputerRef, error) {
-	if ref, ok := p.mu[botID]; ok {
+	p.mu.Lock()
+	if ref, ok := p.refs[botID]; ok {
+		p.mu.Unlock()
 		return ref, nil
 	}
+	p.mu.Unlock()
 	actx := sandbox.AdapterContext{OperationID: "pool-provision-" + botID, TraceID: "pool-" + botID,
 		SpaceID: "sp", UserID: "system", BotID: botID, Ctx: ctx}
 	ref, err := p.Provider.Provision(sandbox.ProvisionRequest{BotID: botID, HomePath: "/workspace", Size: sandbox.SizeStandard}, actx)
@@ -32,8 +37,15 @@ func (p *SandboxPool) get(ctx context.Context, botID string) (sandbox.ComputerRe
 	if err := p.Provider.Prepare(ref, actx); err != nil {
 		return ref, err
 	}
-	p.mu[botID] = ref
+	p.mu.Lock()
+	p.refs[botID] = ref
+	p.mu.Unlock()
 	return ref, nil
+}
+
+// Ref returns (provisioning on first call) the bot's isolated sandbox computer.
+func (p *SandboxPool) Ref(ctx context.Context, botID string) (sandbox.ComputerRef, error) {
+	return p.get(ctx, botID)
 }
 
 // SandboxExecuteTool runs commands inside the agent's own sandbox computer.
