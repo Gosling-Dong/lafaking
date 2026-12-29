@@ -10,17 +10,17 @@ import (
 
 // Metrics 聚合运行时计数器（进程生命周期内单调递增）。
 type Metrics struct {
-	RunsTotal           atomic.Int64
-	RunsFailed          atomic.Int64
-	RunsBudgetStopped   atomic.Int64
-	RoutineFires        atomic.Int64
-	RoutineFailures     atomic.Int64
-	ApprovalsCreated    atomic.Int64
-	ApprovalsDecided    atomic.Int64
-	LeaseBusyTotal      atomic.Int64
-	HandoffTotal        atomic.Int64
-	HandoffFilesCopied  atomic.Int64
-	NodesOnline         atomic.Int64
+	RunsTotal          atomic.Int64
+	RunsFailed         atomic.Int64
+	RunsBudgetStopped  atomic.Int64
+	RoutineFires       atomic.Int64
+	RoutineFailures    atomic.Int64
+	ApprovalsCreated   atomic.Int64
+	ApprovalsDecided   atomic.Int64
+	LeaseBusyTotal     atomic.Int64
+	HandoffTotal       atomic.Int64
+	HandoffFilesCopied atomic.Int64
+	NodesOnline        atomic.Int64
 }
 
 var metrics = &Metrics{}
