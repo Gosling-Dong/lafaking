@@ -237,3 +237,118 @@ func TestStartRespectsElector(t *testing.T) {
 type electorFunc func(context.Context) bool
 
 func (f electorFunc) TryAcquire(ctx context.Context) bool { return f(ctx) }
+
+// ---------- 管理操作（Update/Pause/Resume/Delete） ----------
+
+func TestUpdatePartialFields(t *testing.T) {
+	clock := newClock(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+	s := NewScheduler(nil, clock.Now)
+	added, _ := s.Add(baseRoutine()) // interval 10m
+
+	newName := "改名巡检"
+	newIv := time.Hour
+	n := 5
+	updated, err := s.Update(added.ID, UpdateInput{
+		Name: &newName, Interval: &newIv, MaxRetries: &n,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Name != "改名巡检" || updated.Interval != time.Hour || updated.MaxRetries != 5 {
+		t.Fatalf("updated: %+v", updated)
+	}
+	// interval 变更 → NextRunAt 重新对齐 now+1h
+	if !updated.NextRunAt.Equal(clock.Now().Add(time.Hour)) {
+		t.Fatalf("NextRunAt realigned: %v", updated.NextRunAt)
+	}
+	// 未指定字段保持
+	if updated.Prompt != "巡检节点状态" {
+		t.Fatalf("prompt changed unexpectedly: %q", updated.Prompt)
+	}
+}
+
+func TestUpdateValidation(t *testing.T) {
+	s := NewScheduler(nil, nil)
+	added, _ := s.Add(baseRoutine())
+	bad := time.Duration(-1)
+	if _, err := s.Update(added.ID, UpdateInput{Interval: &bad}); err != ErrInvalidInterval {
+		t.Fatalf("want ErrInvalidInterval, got %v", err)
+	}
+	if _, err := s.Update("rt-none", UpdateInput{}); err != ErrNotFound {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
+func TestPauseSkipsAndResumeRealigns(t *testing.T) {
+	base := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+	clock := newClock(base)
+	var runs atomic.Int64
+	s := NewScheduler(func(context.Context, Routine) error { runs.Add(1); return nil }, clock.Now)
+	added, _ := s.Add(baseRoutine())
+
+	if _, err := s.Pause(added.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Get(added.ID)
+	if !got.Paused {
+		t.Fatal("not paused")
+	}
+	clock.Set(base.Add(10 * time.Minute)) // 窗口到，但 paused
+	if n := s.Tick(context.Background()); n != 0 {
+		t.Fatalf("paused routine fired %d", n)
+	}
+	// Resume → 从现在重新计时
+	clock.Set(base.Add(11 * time.Minute))
+	resumed, err := s.Resume(added.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Paused || resumed.ConsecutiveFailures != 0 {
+		t.Fatalf("resumed: %+v", resumed)
+	}
+	clock.Set(base.Add(11 * time.Minute).Add(10 * time.Minute))
+	if n := s.Tick(context.Background()); n != 1 {
+		t.Fatalf("resumed tick fired %d", n)
+	}
+}
+
+func TestDeleteRemovesAndStopsScheduling(t *testing.T) {
+	base := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+	clock := newClock(base)
+	var runs atomic.Int64
+	s := NewScheduler(func(context.Context, Routine) error { runs.Add(1); return nil }, clock.Now)
+	added, _ := s.Add(baseRoutine())
+	if err := s.Delete(added.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(added.ID); err != ErrNotFound {
+		t.Fatalf("double delete: %v", err)
+	}
+	clock.Set(base.Add(10 * time.Minute))
+	if n := s.Tick(context.Background()); n != 0 {
+		t.Fatalf("deleted routine fired %d", n)
+	}
+	if len(s.List()) != 0 {
+		t.Fatal("list not empty")
+	}
+}
+
+func TestManageOpsPersist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "routines.json")
+	st := NewFileStore(path)
+	s := NewScheduler(nil, nil)
+	s.AttachPersistence(st)
+	added, _ := s.Add(baseRoutine())
+
+	_, _ = s.Pause(added.ID)
+	rs, _ := st.Load()
+	if !rs[0].Paused {
+		t.Fatal("paused not persisted")
+	}
+	_, _ = s.Resume(added.ID)
+	_ = s.Delete(added.ID)
+	rs, _ = st.Load()
+	if len(rs) != 0 {
+		t.Fatalf("delete not persisted: %d", len(rs))
+	}
+}

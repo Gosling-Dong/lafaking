@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/Gosling-Dong/lafaking/internal/protocol"
 	"github.com/Gosling-Dong/lafaking/internal/routine"
 	"github.com/Gosling-Dong/lafaking/internal/sandbox"
+	"github.com/Gosling-Dong/lafaking/internal/storepg"
 	"github.com/Gosling-Dong/lafaking/internal/tenant"
 	"github.com/Gosling-Dong/lafaking/internal/tools"
 )
@@ -38,6 +40,8 @@ type Config struct {
 	ApprovalTTL         time.Duration
 	// RedisAddr enables the distributed lease store (empty => in-memory).
 	RedisAddr string
+	// PGDSN enables durable run/approval records in Postgres (empty => memory).
+	PGDSN string
 }
 
 type RunRecord struct {
@@ -66,6 +70,7 @@ type Server struct {
 	routines    *routine.Scheduler
 	routineTick time.Duration
 	instanceID  string
+	records     *storepg.RecordStore // nil => in-memory only (PG 未配置)
 	mu          sync.Mutex
 	runs        map[string]*RunRecord
 }
@@ -104,6 +109,15 @@ func New(cfg Config) *Server {
 	s.routines = routine.NewScheduler(s.routineExecutor, nil)
 	s.routineTick = envRoutineTick()
 	s.instanceID = newID("i")
+	if cfg.PGDSN != "" {
+		pool, err := storepg.Open(context.Background(), cfg.PGDSN)
+		if err != nil {
+			log.Printf("[lafakingd] postgres unavailable, records stay in-memory: %v", err)
+		} else {
+			s.records = storepg.NewRecordStore(pool)
+			log.Printf("[lafakingd] durable records: postgres")
+		}
+	}
 	s.loadRoutines() // P3-1: 持久化挂载 + 启动恢复
 	s.bootstrap()
 	return s
@@ -156,6 +170,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	mux.HandleFunc("GET /api/v1/bots", s.auth(s.handleListBots))
 	mux.HandleFunc("POST /api/v1/runs", s.auth(s.handleRun))
+	mux.HandleFunc("GET /api/v1/runs", s.auth(s.handleListRuns))
 	mux.HandleFunc("GET /api/v1/runs/{id}", s.auth(s.handleGetRun))
 	mux.HandleFunc("GET /api/v1/approvals", s.auth(s.handleListApprovals))
 	mux.HandleFunc("POST /api/v1/approvals/{id}/decide", s.auth(s.handleDecide))
@@ -164,6 +179,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/nodes", s.auth(s.handleNodes))
 	mux.HandleFunc("POST /api/v1/routines", s.auth(s.handleCreateRoutine))
 	mux.HandleFunc("GET /api/v1/routines", s.auth(s.handleListRoutines))
+	mux.HandleFunc("PATCH /api/v1/routines/{id}", s.auth(s.handleUpdateRoutine))
+	mux.HandleFunc("DELETE /api/v1/routines/{id}", s.auth(s.handleDeleteRoutine))
 	mux.HandleFunc("GET /api/v1/deliveries/cards", s.auth(s.handleGetCard))
 	mux.HandleFunc("GET /api/v1/deliveries/cards/dates", s.auth(s.handleListCardDates))
 	mux.HandleFunc("GET /api/v1/deliveries/pages", s.auth(s.handleListPages))
@@ -251,14 +268,16 @@ func (s *Server) newRun(spaceID, botID, input string) *RunRecord {
 
 func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 	u := userOf(r)
-	s.mu.Lock()
-	run, ok := s.runs[r.PathValue("id")]
-	s.mu.Unlock()
-	if !ok || run.SpaceID != u.SpaceID {
+	run, ok := s.getRunForUser(u.SpaceID, r.PathValue("id"))
+	if !ok {
 		s.apiError(w, http.StatusNotFound, "run not found")
 		return
 	}
 	writeJSON(w, 200, run)
+}
+
+func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
+	s.handleListRunsImpl(w, r)
 }
 
 func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
@@ -267,7 +286,16 @@ func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDecide(w http.ResponseWriter, r *http.Request) {
-	_ = userOf(r)
+	u := userOf(r)
+	id := r.PathValue("id")
+	// 空间归属校验：不能跨空间拍别人的审批单
+	if a, err := s.approvals.Get(id); err != nil {
+		s.apiError(w, http.StatusNotFound, err.Error())
+		return
+	} else if a.SpaceID != u.SpaceID {
+		s.apiError(w, http.StatusForbidden, "approval belongs to another space")
+		return
+	}
 	var req struct {
 		Approve bool `json:"approve"`
 	}
@@ -275,10 +303,13 @@ func (s *Server) handleDecide(w http.ResponseWriter, r *http.Request) {
 		s.apiError(w, http.StatusBadRequest, "approve boolean required")
 		return
 	}
-	st, err := s.approvals.Decide(userOf(r).ID, r.PathValue("id"), req.Approve)
+	st, err := s.approvals.Decide(u.SpaceID, id, req.Approve)
 	if err != nil {
 		s.apiError(w, http.StatusNotFound, err.Error())
 		return
+	}
+	if a, err := s.approvals.Get(id); err == nil {
+		s.persistApproval(a) // P3-3: 审批审计快照
 	}
 	writeJSON(w, 200, map[string]string{"state": string(st)})
 }

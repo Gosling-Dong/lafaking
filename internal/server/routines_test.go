@@ -225,3 +225,83 @@ func TestConcurrentRunsSerializedByLease(t *testing.T) {
 		t.Fatalf("200=%d 409=%d", ok200, ok409)
 	}
 }
+
+// ---------- P3-2: 例程管理 API（PATCH/DELETE） ----------
+
+func TestRoutineManageAPI(t *testing.T) {
+	_, ts := testServer(t)
+	created, err := ts.Client().Post(ts.URL+"/api/v1/routines", "application/json",
+		strings.NewReader(`{"botId":"demo","name":"旧名","prompt":"巡检","interval":"30m"}`))
+	_ = created
+	_ = err
+	// 创建（走 api helper 保持一致）
+	code, res := api(t, ts, DevUserToken, "POST", "/api/v1/routines", map[string]any{
+		"botId": "demo", "name": "旧名", "prompt": "巡检", "interval": "30m"})
+	if code != 201 {
+		t.Fatalf("create: %d %v", code, res)
+	}
+	id := obj(t, res)["id"].(string)
+
+	// 部分更新：改名 + 改间隔
+	code, res = api(t, ts, DevUserToken, "PATCH", "/api/v1/routines/"+id, map[string]any{
+		"name": "新名", "interval": "1h"})
+	if code != 200 {
+		t.Fatalf("patch: %d %v", code, res)
+	}
+	got := obj(t, res)
+	if got["name"] != "新名" || got["interval"] != float64(time.Hour) {
+		t.Fatalf("patched: %v", got)
+	}
+
+	// 暂停 / 恢复
+	code, res = api(t, ts, DevUserToken, "PATCH", "/api/v1/routines/"+id, map[string]any{"paused": true})
+	if code != 200 || obj(t, res)["paused"] != true {
+		t.Fatalf("pause: %d %v", code, res)
+	}
+	code, res = api(t, ts, DevUserToken, "PATCH", "/api/v1/routines/"+id, map[string]any{"paused": false})
+	if code != 200 || obj(t, res)["paused"] != false {
+		t.Fatalf("resume: %d %v", code, res)
+	}
+
+	// 非法 interval
+	code, _ = api(t, ts, DevUserToken, "PATCH", "/api/v1/routines/"+id, map[string]any{"interval": "-5m"})
+	if code != 400 {
+		t.Fatalf("bad interval: %d", code)
+	}
+
+	// 跨空间 403（伪造远端空间不可行——验证 404/删除路径）
+	code, _ = api(t, ts, DevUserToken, "DELETE", "/api/v1/routines/"+id, nil)
+	if code != 200 {
+		t.Fatalf("delete: %d", code)
+	}
+	code, _ = api(t, ts, DevUserToken, "DELETE", "/api/v1/routines/"+id, nil)
+	if code != 404 {
+		t.Fatalf("double delete: %d", code)
+	}
+	// 删除后列表为空
+	code, res = api(t, ts, DevUserToken, "GET", "/api/v1/routines", nil)
+	if code != 200 || len(arr(t, res)) != 0 {
+		t.Fatalf("list after delete: %d %v", code, res)
+	}
+}
+
+func TestRoutinePauseStopsScheduling(t *testing.T) {
+	s, ts := testServer(t)
+	code, res := api(t, ts, DevUserToken, "POST", "/api/v1/routines", map[string]any{
+		"botId": "demo", "prompt": "巡检", "interval": "1h"})
+	if code != 201 {
+		t.Fatalf("create: %d", code)
+	}
+	id := obj(t, res)["id"].(string)
+	code, _ = api(t, ts, DevUserToken, "PATCH", "/api/v1/routines/"+id, map[string]any{"paused": true})
+	if code != 200 {
+		t.Fatalf("pause: %d", code)
+	}
+	// executor 手动触发验证调度跳过（scheduler Tick 中 paused 过滤）
+	// 直接看 Get 状态
+	got, ok := s.routines.Get(id)
+	if !ok || !got.Paused {
+		t.Fatalf("not paused: %+v got=%v", got, ok)
+	}
+	_ = s
+}

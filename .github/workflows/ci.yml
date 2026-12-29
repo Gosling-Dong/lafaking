@@ -54,14 +54,27 @@ jobs:
         ports: ["6379:6379"]
     env:
       TEST_PG_DSN: postgres://lafaking:lafaking@127.0.0.1:5432/lafaking?sslmode=disable
+      TEST_PG_APP_DSN: postgres://lafaking_app:app123@127.0.0.1:5432/lafaking?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: "1.23" }
-      - name: apply migrations
-        run: psql "$TEST_PG_DSN" -f migrations/001_init.sql
+      - name: apply migrations + create non-superuser app role
+        # 注意：POSTGRES_USER 是超级用户，超级用户绕过 RLS（FORCE 也管不到）。
+        # RLS 语义必须以非特权应用角色验证 —— 与生产部署一致。
+        run: |
+          psql "$TEST_PG_DSN" -f migrations/001_init.sql
+          psql "$TEST_PG_DSN" -f migrations/002_server_records.sql
+          psql "$TEST_PG_DSN" -c "CREATE ROLE lafaking_app LOGIN PASSWORD 'app123'; \
+            GRANT USAGE ON SCHEMA public TO lafaking_app; \
+            GRANT ALL ON ALL TABLES IN SCHEMA public TO lafaking_app; \
+            GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO lafaking_app;"
       - name: sandbox conformance + production cases (e2e)
         run: go test ./internal/sandbox/... -run 'Conformance|Production|Security' -v
+      - name: storepg records RLS (run/approval 持久化与跨空间隔离)
+        run: go test ./internal/storepg/ -run 'RecordStore' -v
+      - name: server with PG records (端到端 run 落库与重启可查)
+        run: go test ./internal/server/ -run 'TestServerPGRecords' -v
       - name: acceptance script (mosen-node 联调任务预留：需 HTTPS 域名)
         run: bash scripts/acceptance.sh || true
 
