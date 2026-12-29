@@ -116,3 +116,14 @@
 192.168.0.181 于 2026-12-29 18:28 后失联（ping 100% 丢包 / Host is down），本轮
 PG 持久化与例程管理 API 的**线上验证**待主机恢复后执行 `bash scripts/deploy-remote.sh`
 一键完成（迁移 002 已在失联前应用于 181 的 PG；需在 env 追加 LAFACING_PG_DSN）。
+
+## 11. P3-4：可观测端点 + CLI 新能力 + Docker 沙箱（PR #6）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| /metrics 端点 | ✅ | 零依赖 Prometheus 文本格式 11 指标：runs_total/failed/budget_stopped、routine_fires/failures、approvals_created/decided、lease_busy、handoff_total/files_copied、nodes_online gauge（抓取时经 `hub.CountOnline()` 实时刷新）；runAgent/routineExecutor/preToolHook/handleDecide/handleHandoff 全链路埋点；`metrics_test.go` 2 用例 |
+| CLI 新能力命令 | ✅ | `routines list/create/pause/resume/delete`、`runs [limit]`、`cards --bot`、`pages [botId]`、`handoff --bot --direction --paths`、`metrics`；本地起真实服务端到端验证（create→pause→resume→delete 全链路 + runs/metrics/cards 输出正确） |
+| Docker 沙箱适配器 | ✅ | `DockerProvider`（零 SDK 依赖，shell out docker CLI）：每 bot 一容器、加固参数（`no-new-privileges` / `cap-drop ALL` / `pids-limit 256` / `mem 512m`）、复用 SecurityGuardRefusal + EvaluateHostCommand 硬边界；**resolvePath 工作区逃逸防护**（相对路径钉在 /workspace、绝对路径 Clean 后校验，`../` 与 `/workspace/../..` 均拒绝）；CI ubuntu-latest（预装 docker）unit 套件内 `TestConformanceDocker` 通过 |
+| 沙箱后端切换 | ✅ | `LAFACING_SANDBOX=docker` + `LAFACING_SANDBOX_IMAGE`（daemon 不可达自动回退内存沙箱）；deploy-remote.sh env 默认启用 docker 沙箱 |
+| **冒烟挂死修复** | ✅ | 根因：`go run` 在 `(cd … &)` 子 shell 中启动，`$!` 捕获的是子 shell PID 且 GOPROXY 下载可能长时间无输出 → 修复为**预编译二进制**直启 + 服务早退即报错 + 有界等待（20×0.5s）+ `pkill -f lafakingd-smoke` 精确回收；冒烟 20 项全绿（新增 metrics runs_total≥1 断言） |
+| 回归 | ✅ | `-race` 15 包全绿、vet 干净；PR #6 五项 CI 全绿（5c34fb3c） |
