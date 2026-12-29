@@ -17,11 +17,22 @@ const usage = `lafaking — persistent AI partner CLI
 Usage:
   lafaking run --bot <id> "<input>"     run a task
   lafaking bots                          list bots
+  lafaking runs [limit]                  list recent runs
   lafaking approvals                     list pending approvals
   lafaking approve <approvalId>          approve
   lafaking reject <approvalId>           reject
+  lafaking routines list                 list routines
+  lafaking routines create --bot <id> --interval <dur> [--name N] "<prompt>"
+  lafaking routines pause <id>           pause a routine
+  lafaking routines resume <id>          resume a routine
+  lafaking routines delete <id>          delete a routine
+  lafaking cards --bot <id>              get today's delivery card
+  lafaking pages [botId]                 list generated Pages
+  lafaking handoff --bot <id> --direction pull|push --paths a.md,b.md
+                                         node⇄sandbox file handoff
   lafaking devices issue <botId> <deviceId>   create node pairing token
   lafaking devices revoke <deviceId>     revoke node token
+  lafaking metrics                       Prometheus metrics snapshot
 
 Env: LAFACING_ADDR (default http://127.0.0.1:8080), LAFACING_TOKEN (default dev-root)
 `
@@ -64,6 +75,51 @@ func main() {
 			fmt.Print(usage)
 			os.Exit(2)
 		}
+	case "routines":
+		need(3)
+		switch os.Args[2] {
+		case "list":
+			c.routines()
+		case "create":
+			c.routineCreate(os.Args[3:])
+		case "pause":
+			need(4)
+			c.routinePatch(os.Args[3], `{"paused":true}`)
+			fmt.Println("paused", os.Args[3])
+		case "resume":
+			need(4)
+			c.routinePatch(os.Args[3], `{"paused":false}`)
+			fmt.Println("resumed", os.Args[3])
+		case "delete":
+			need(4)
+			c.routineDelete(os.Args[3])
+		default:
+			fmt.Print(usage)
+			os.Exit(2)
+		}
+	case "runs":
+		limit := "20"
+		if len(os.Args) >= 3 {
+			limit = os.Args[2]
+		}
+		c.runs(limit)
+	case "cards":
+		need(4)
+		if os.Args[2] != "--bot" {
+			fmt.Print(usage)
+			os.Exit(2)
+		}
+		c.card(os.Args[3])
+	case "pages":
+		q := ""
+		if len(os.Args) >= 3 {
+			q = "?botId=" + os.Args[2]
+		}
+		c.pages(q)
+	case "handoff":
+		c.handoff(os.Args[2:])
+	case "metrics":
+		c.metrics()
 	default:
 		fmt.Print(usage)
 		os.Exit(2)
@@ -178,6 +234,178 @@ func (c *client) deviceIssue(botID, deviceID string) {
 func (c *client) deviceRevoke(deviceID string) {
 	c.do("DELETE", "/api/v1/devices/"+deviceID, nil, nil)
 	fmt.Println("revoked", deviceID)
+}
+
+// ---------- P2/P3 capability commands ----------
+
+func (c *client) routines() {
+	var list []map[string]any
+	c.do("GET", "/api/v1/routines", nil, &list)
+	if len(list) == 0 {
+		fmt.Println("(no routines)")
+		return
+	}
+	for _, r := range list {
+		fmt.Printf("%-20s %-10s %-14s every=%v paused=%v fails=%v next=%v\n",
+			r["id"], r["spaceId"], r["name"], fmtDur(r["interval"]), r["paused"],
+			r["consecutiveFailures"], r["nextRunAt"])
+	}
+}
+
+// fmtDur renders a JSON number (nanoseconds) as a human duration.
+func fmtDur(v any) string {
+	switch n := v.(type) {
+	case float64:
+		return time.Duration(n).String()
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+func (c *client) routineCreate(args []string) {
+	var bot, interval, name string
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--bot":
+			i++
+			bot = args[i]
+		case "--interval":
+			i++
+			interval = args[i]
+		case "--name":
+			i++
+			name = args[i]
+		default:
+			pos = append(pos, args[i])
+		}
+	}
+	if bot == "" || interval == "" || len(pos) == 0 {
+		fmt.Print(usage)
+		os.Exit(2)
+	}
+	body := map[string]any{"botId": bot, "prompt": pos[0], "interval": interval}
+	if name != "" {
+		body["name"] = name
+	}
+	var res map[string]any
+	c.do("POST", "/api/v1/routines", body, &res)
+	fmt.Printf("routine %s created (next=%v)\n", res["id"], res["nextRunAt"])
+}
+
+func (c *client) routinePatch(id, raw string) {
+	var rd io.Reader = strings.NewReader(raw)
+	req, err := http.NewRequest(http.MethodPatch, c.base+"/api/v1/routines/"+id, rd)
+	must(err)
+	c.reqOK(req)
+}
+
+func (c *client) routineDelete(id string) {
+	var out map[string]any
+	c.do("DELETE", "/api/v1/routines/"+id, nil, &out)
+	fmt.Println("deleted", out["deleted"])
+}
+
+func (c *client) runs(limit string) {
+	var list []map[string]any
+	c.do("GET", "/api/v1/runs?limit="+limit, nil, &list)
+	if len(list) == 0 {
+		fmt.Println("(no runs)")
+		return
+	}
+	for _, r := range list {
+		fmt.Printf("%-18s stop=%-10s bot=%-10s %s\n",
+			str(r["id"]), strOr(r["stopReason"], "-"), str(r["botId"]), oneLine(str(r["input"])))
+	}
+}
+
+func str(v any) string { return fmt.Sprint(v) }
+
+func strOr(v any, def string) string {
+	if s := fmt.Sprint(v); s != "" && s != "<nil>" {
+		return s
+	}
+	return def
+}
+
+func (c *client) card(botID string) {
+	var out map[string]any
+	c.do("GET", "/api/v1/deliveries/cards?botId="+botID, nil, &out)
+	b, _ := json.MarshalIndent(out, "", "  ")
+	fmt.Println(string(b))
+}
+
+func (c *client) pages(q string) {
+	var list []map[string]any
+	c.do("GET", "/api/v1/deliveries/pages"+q, nil, &list)
+	if len(list) == 0 {
+		fmt.Println("(no pages)")
+		return
+	}
+	for _, p := range list {
+		fmt.Printf("%-22s bot=%-10s %s\n", p["id"], p["botId"], oneLine(fmt.Sprint(p["title"])))
+	}
+}
+
+func (c *client) handoff(args []string) {
+	var bot, direction string
+	var paths []string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--bot":
+			i++
+			bot = args[i]
+		case "--direction":
+			i++
+			direction = args[i]
+		case "--paths":
+			i++
+			paths = strings.Split(args[i], ",")
+		}
+	}
+	if bot == "" || direction == "" || len(paths) == 0 {
+		fmt.Print(usage)
+		os.Exit(2)
+	}
+	var rep struct {
+		Copied  []string `json:"copied"`
+		Skipped []struct {
+			Path   string `json:"path"`
+			Reason string `json:"reason"`
+		} `json:"skipped"`
+		Errors []string `json:"errors"`
+	}
+	c.do("POST", "/api/v1/handoff", map[string]any{"botId": bot, "direction": direction, "paths": paths}, &rep)
+	fmt.Printf("copied %d file(s)\n", len(rep.Copied))
+	for _, f := range rep.Copied {
+		fmt.Println("  ✓", f)
+	}
+	for _, s := range rep.Skipped {
+		fmt.Println("  skipped", s.Path, s.Reason)
+	}
+	for _, e := range rep.Errors {
+		fmt.Println("  err:", e)
+	}
+}
+
+func (c *client) metrics() {
+	req, err := http.NewRequest(http.MethodGet, c.base+"/metrics", nil)
+	must(err)
+	c.reqOK(req)
+}
+
+// reqOK issues req with auth headers and prints raw body.
+func (c *client) reqOK(req *http.Request) {
+	req.Header.Set("X-Lafaking-Token", c.token)
+	resp, err := http.DefaultClient.Do(req)
+	must(err)
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		fmt.Fprintf(os.Stderr, "HTTP %d: %s\n", resp.StatusCode, raw)
+		os.Exit(1)
+	}
+	fmt.Println(string(raw))
 }
 
 func oneLine(s string) string {

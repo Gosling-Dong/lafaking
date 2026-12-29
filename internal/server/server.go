@@ -98,7 +98,7 @@ func New(cfg Config) *Server {
 	}
 	s.hub = gateway.NewHub(tokenAdapter{s.store})
 	// per-agent isolated sandbox pool (in-memory provider; Docker adapter via env in deploy)
-	s.sbxPool = tools.NewSandboxPool(sandbox.NewInMemoryProvider())
+	s.sbxPool = tools.NewSandboxPool(sandboxProvider())
 	s.provider = NewProvider(cfg)
 	s.deliveries = deliver.NewStore(cfg.DataRoot)
 	if cfg.RedisAddr != "" {
@@ -188,6 +188,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/deliveries/templates", s.auth(s.handleListTemplates))
 	mux.HandleFunc("POST /api/v1/deliveries/pages/render", s.auth(s.handleRenderPage))
 	mux.HandleFunc("POST /api/v1/handoff", s.auth(s.handleHandoff))
+	mux.HandleFunc("GET /metrics", s.handleMetricsView) // Prometheus 文本格式，无鉴权
 	mux.Handle("GET /", http.FileServer(http.Dir(webDir())))
 	mux.Handle("GET /"+strings.TrimPrefix(protocol.UserDeviceConnectPath, "/"), s.hub.Handler()) // hub auths bearer token itself
 	return mux
@@ -198,6 +199,15 @@ func webDir() string {
 		return d
 	}
 	return "web"
+}
+
+// sandboxProvider 按环境选择沙箱后端：
+// LAFACING_SANDBOX=docker（可用时）→ 每容器隔离；默认内存沙箱。
+func sandboxProvider() sandbox.SandboxProvider {
+	if env("LAFACING_SANDBOX") == "docker" && sandbox.DockerAvailable() {
+		return sandbox.NewDockerProvider(env("LAFACING_SANDBOX_IMAGE"))
+	}
+	return sandbox.NewInMemoryProvider()
 }
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
@@ -308,6 +318,7 @@ func (s *Server) handleDecide(w http.ResponseWriter, r *http.Request) {
 		s.apiError(w, http.StatusNotFound, err.Error())
 		return
 	}
+	metrics.ApprovalsDecided.Add(1)
 	if a, err := s.approvals.Get(id); err == nil {
 		s.persistApproval(a) // P3-3: 审批审计快照
 	}
@@ -394,6 +405,7 @@ func (s *Server) preToolHook(spaceID string, bot *tenant.Bot, runID string) agen
 		default: // ask
 			summary := call.Name + " " + previewJSON(call.Args)
 			a := s.approvals.Create(spaceID, bot.ID, runID, bot.Name, summary, previewJSON(call.Args), s.cfg.ApprovalTTL)
+			metrics.ApprovalsCreated.Add(1)
 			// push approval card to any paired node UI (gadget state)
 			for _, d := range s.store.ListDevicesByBot(spaceID, bot.ID) {
 				_ = s.hub.CompanionState(d.DeviceID, protocol.StateApprovalPending, &protocol.GadgetApprovalPrompt{

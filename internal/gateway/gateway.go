@@ -107,6 +107,13 @@ func (h *Hub) Get(deviceID string) *Session {
 	return h.sessions[deviceID]
 }
 
+// CountOnline returns the number of currently connected node sessions.
+func (h *Hub) CountOnline() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.sessions)
+}
+
 func (h *Hub) remove(deviceID string, s *Session) {
 	h.mu.Lock()
 	if h.sessions[deviceID] == s {

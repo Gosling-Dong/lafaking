@@ -73,12 +73,15 @@ func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
+	metrics.HandoffTotal.Add(1)
 	var rep *handoff.Report
 	if req.Direction == "pull" {
 		rep = ho.NodeToSandbox(ctx, deviceID, req.BotID, ref, req.Paths)
 	} else {
 		rep = ho.SandboxToNode(ctx, deviceID, req.BotID, ref, req.Paths)
 	}
+	metrics.HandoffFilesCopied.Add(int64(len(rep.Copied)))
+	s.refreshNodeGauge()
 
 	status := http.StatusOK
 	if len(rep.Copied) == 0 {

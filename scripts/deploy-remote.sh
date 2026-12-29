@@ -65,7 +65,7 @@ rm -f /tmp/001_init.sql /tmp/002.sql"
 echo "== 5/6 上传并配置 =="
 sshrun "systemctl stop lafakingd 2>/dev/null || true; mkdir -p $APP_DIR"
 sshput /tmp/lafakingd-linux-amd64 "$APP_DIR/lafakingd"
-sshrun "printf 'LAFACING_ADDR=:%s\nLAFACING_DATA_ROOT=%s/data\nLAFACING_REDIS_ADDR=127.0.0.1:6379\nLAFACING_PG_DSN=%s\nLAFACING_LLM_BASE_URL=%s\nLAFACING_LLM_API_KEY=%s\nLAFACING_LLM_MODEL=%s\n' \
+sshrun "printf 'LAFACING_ADDR=:%s\nLAFACING_DATA_ROOT=%s/data\nLAFACING_REDIS_ADDR=127.0.0.1:6379\nLAFACING_PG_DSN=%s\nLAFACING_LLM_BASE_URL=%s\nLAFACING_LLM_API_KEY=%s\nLAFACING_LLM_MODEL=%s\nLAFACING_SANDBOX=docker\nLAFACING_SANDBOX_IMAGE=alpine:3.19\n' \
   '$PORT' '$APP_DIR' '$PG_DSN' '$LLM_BASE_URL' '$LLM_API_KEY' '$LLM_MODEL' > $APP_DIR/lafaking.env
 chmod 600 $APP_DIR/lafaking.env && chmod +x $APP_DIR/lafakingd
 printf '[Unit]\nDescription=lafaking orchestration server\nAfter=network.target postgresql.service redis.service\n\n[Service]\nEnvironmentFile=%s/lafaking.env\nExecStart=%s/lafakingd\nRestart=always\nRestartSec=3\nWorkingDirectory=%s\n\n[Install]\nWantedBy=multi-user.target\n' \
