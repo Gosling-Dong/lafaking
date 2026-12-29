@@ -7,11 +7,11 @@ import (
 	"time"
 )
 
-// pgDSNEnv 与 storepg 相同的门控：CI e2e 提供 TEST_PG_DSN。
+// pgDSNEnv 返回非特权应用角色 DSN（RLS 生效前提）；CI e2e 提供。
 func pgDSNEnv(t *testing.T) string {
-	dsn := os.Getenv("TEST_PG_DSN")
+	dsn := os.Getenv("TEST_PG_APP_DSN")
 	if dsn == "" {
-		t.Skip("TEST_PG_DSN not set (CI e2e provides it)")
+		t.Skip("TEST_PG_APP_DSN not set (CI e2e provides a non-superuser role)")
 	}
 	return dsn
 }

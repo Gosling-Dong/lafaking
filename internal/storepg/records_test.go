@@ -6,11 +6,13 @@ import (
 	"testing"
 )
 
-// pgDSN 返回测试 DSN；未设置时跳过（CI e2e 提供 postgres:16）。
+// pgDSN 返回**非特权应用角色** DSN（TEST_PG_APP_DSN）。
+// RLS 对超级用户和表 owner 之外的角色才生效；CI 显式创建 lafaking_app
+// 普通角色，本地未设置时跳过。
 func pgDSN(t *testing.T) string {
-	dsn := os.Getenv("TEST_PG_DSN")
+	dsn := os.Getenv("TEST_PG_APP_DSN")
 	if dsn == "" {
-		t.Skip("TEST_PG_DSN not set (CI e2e provides it)")
+		t.Skip("TEST_PG_APP_DSN not set (CI e2e provides a non-superuser role)")
 	}
 	return dsn
 }
