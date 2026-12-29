@@ -81,3 +81,38 @@
 | feat/p0-skeleton | 40e77e4 | 40e77e4 | 完全一致 |
 | feat/p1-core | 082113d | 35a7bf8 | **64 文件逐字节一致**（git blob SHA 全同；commit SHA 差异源于推送通道：代理仅放行 api.github.com，git 传输 502，经 GitHub API blobs/trees/commits 推送） |
 | main | 8015a09（滞后） | bb4ddec1 | 远端为 PR #1/#2 合并结果；P2 后续以远端 main 为基线 |
+
+## 9. P3 阶段验证记录（例程持久化 / 多副本选主 / 真实 LLM / RLS FORCE）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| P3-1a 例程持久化 | ✅ | `persist_test.go`：FileStore 往返、Add/tick 后落盘、LoadAll 恢复（NextRunAt/失败计数保留）；**真机重启闭环**：创建 rt-1 → `routines.json` 落盘 → `systemctl restart` → 日志 `restored 1 routine(s)` |
+| P3-1b 多副本选主 | ✅ | `LeaseElector`（lock `lease:scheduler`，TTL 30s > tick 15s）：双副本唯一获胜、leader 每 tick 重入续约、失联 TTL 过期接管、Start 非 leader 不执行（4 用例）；线上锁后端随 `LAFACING_REDIS_ADDR` 切 Redis |
+| P3-2 真实 LLM 端到端 | ✅ | GLM-5.3-Flash @ openai.hanweb.com:30140（OpenAI 兼容）：① 自我介绍+tool 调用：`llm→memory_read→llm` completed；② `llm→memory_write→llm` 写入记忆；③ **跨 run 记忆回读**："记得——你喜欢简洁的中文回复"；④ **例程自动调度**：20s 例程自动触发多次，产出 9 张巡检卡全部 ok 且每条带 Page 文档 |
+| P3-3 181 接入 Postgres/Redis | ✅ | Redis 7.2.16（yum，systemd，PONG）；PostgreSQL 10.5：迁移 20 条 CREATE 0 错误、9 表全建；RLS **三态实测**：A 空间 1 行 / B 空间 1 行 / 异空间 0 / 无 context 0 |
+| P3-4 RLS 安全修复 | ✅ | **发现并修复 owner 绕过 RLS 缺陷**：owner 默认 relforcerowsecurity=f，应用以 owner 连接时租户隔离形同虚设（CI 测试用户非 owner 未暴露）；迁移补 `FORCE ROW LEVEL SECURITY`（8 表），修复后三态验证通过 |
+| 全量回归 | ✅ | `-race` 15 包全绿、vet 干净、覆盖率 **77.4%**；PR #4 CI 五项全绿 |
+
+### 部署终态（192.168.0.181）
+
+- `lafakingd`（P3 二进制，md5 17260755290b）+ `EnvironmentFile=/opt/lafaking/lafaking.env`（600 权限）
+- 环境：`LAFACING_REDIS_ADDR=127.0.0.1:6379`（租约/选主 Redis）、`LAFACING_LLM_*`（GLM-5.3-Flash，密钥不落仓库）
+- 依赖服务：redis.service、postgresql.service（systemd 自启）
+- 启动日志三要素：`mock LLM: false` / `lease store: redis (tick 15s)` / `restored N routine(s)`
+
+## 10. P3 续：例程管理 API + PG 持久化（PR #5）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| 例程管理 API | ✅ | `PATCH /api/v1/routines/{id}`（部分更新 + paused 暂停/恢复 + 窗口重排）、`DELETE`；routine 5 用例 + API 2 用例；管理操作同步落盘 |
+| runs/approvals 持久化 | ✅ | `server_records`（JSONB payload + space_ref 文本 RLS，002 迁移）；storepg RLS 集成测试 + server 端到端重启模拟（新实例从 PG 查回 run）；`GET /api/v1/runs` 历史列表 |
+| 审批跨空间拍板修复 | ✅ | `handleDecide` 原未校验审批单空间归属（跨空间可拍他人单）→ 现在空间不匹配 403 |
+| RLS 超级用户发现 | ✅ | **第二个 RLS 语义发现**：POSTGRES_USER 超级用户无视 FORCE RLS（181 上普通用户三态通过、CI 超管泄漏）→ CI 增设 lafaking_app 非特权角色 + `TEST_PG_APP_DSN`，与生产一致 |
+| 一键部署脚本 | ✅ | `scripts/deploy-remote.sh`（连通性检查→编译→迁移→上传→env→systemd→验证，自包含 expect） |
+| 回归 | ✅ | `-race` 15 包全绿、覆盖率 73.6%；PR #5 五项 CI 全绿（1b02a324） |
+
+### 部署挂起说明（如实）
+
+192.168.0.181 于 2026-12-29 18:28 后失联（ping 100% 丢包 / Host is down），本轮
+PG 持久化与例程管理 API 的**线上验证**待主机恢复后执行 `bash scripts/deploy-remote.sh`
+一键完成（迁移 002 已在失联前应用于 181 的 PG；需在 env 追加 LAFACING_PG_DSN）。
