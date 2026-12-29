@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.23" }
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with: { version: latest }
+
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.23" }
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - name: vet
+        run: go vet ./...
+      - name: test (race + cover)
+        run: go test ./internal/... ./cmd/... -race -coverprofile=coverage.out -covermode=atomic
+      - name: coverage gate (>= 70%)
+        run: go test ./internal/... -coverprofile=coverage.out -covermode=atomic && bash scripts/coverage-check.sh coverage.out 70
+
+  contract:
+    # 协议契约测试：lafaking 产生的帧必须能被官方 mosen-node 的校验规则接受
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.23" }
+      - run: go test ./internal/protocol/... ./internal/gateway/... -v
+
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: lafaking, POSTGRES_PASSWORD: lafaking, POSTGRES_DB: lafaking }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U lafaking" --health-interval 3s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      TEST_PG_DSN: postgres://lafaking:lafaking@127.0.0.1:5432/lafaking?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.23" }
+      - name: apply migrations
+        run: psql "$TEST_PG_DSN" -f migrations/001_init.sql
+      - name: sandbox conformance + production cases (e2e)
+        run: go test ./internal/sandbox/... -run 'Conformance|Production|Security' -v
+      - name: acceptance script (mosen-node 联调任务预留：需 HTTPS 域名)
+        run: bash scripts/acceptance.sh || true
+
+  node-pairing:
+    # A1：官方 mosen-node 连接自建 WSS 网关联调（loopback ws 允许明文）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.23" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: start lafakingd
+        run: |
+          go build -o /tmp/lafakingd ./cmd/lafakingd
+          LAFACING_ADDR=:8080 /tmp/lafakingd &
+          sleep 1
+      - name: clone mosen & build node-sdk
+        run: |
+          git clone --depth 1 https://github.com/basionwang-bot/mosen.git /tmp/mosen
+          cd /tmp/mosen && corepack enable && pnpm install && pnpm build
+      - name: issue device token & pair
+        run: |
+          go run ./cmd/lafaking devices issue demo dev-ci > token.txt
+          TOK=$(grep -oE 'msn_dev_[a-z0-9]+' token.txt | head -1)
+          cd /tmp/mosen
+          MOSEN_DEVICE_TOKEN="$TOK" node packages/node-sdk/dist/cli.js doctor
+          # 联调 smoke：节点可连网关（完整回执链路验收见 docs/ACCEPTANCE.md A1）
+          timeout 20 env MOSEN_DEVICE_TOKEN="$TOK" node packages/node-sdk/dist/cli.js start \
+            --server http://127.0.0.1:8080 --workspace /tmp/mosen-workspace || code=$?
+          [ "${code:-0}" -eq 0 ] || [ "${code:-0}" -eq 124 ] # 124 = timeout, session stayed alive

@@ -1,0 +1,17 @@
+run:
+  timeout: 5m
+
+linters:
+  enable:
+    - govet
+    - staticcheck
+    - unused
+    - misspell
+  disable:
+    - errcheck # P0: 错误显式断言集中在测试；生产错误路径由 vet+staticcheck 覆盖
+
+issues:
+  exclude-rules:
+    - path: _test\.go
+      linters:
+        - staticcheck

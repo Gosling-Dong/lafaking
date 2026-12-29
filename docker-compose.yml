@@ -1,0 +1,63 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: lafaking
+      POSTGRES_PASSWORD: lafaking
+      POSTGRES_DB: lafaking
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lafaking"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "5432:5432"
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "6379:6379"
+
+  lafakingd:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    environment:
+      LAFACING_ADDR: ":8080"
+      LAFACING_DATA_ROOT: "/data"
+      LAFACING_PG_DSN: "postgres://lafaking:lafaking@postgres:5432/lafaking?sslmode=disable"
+      LAFACING_REDIS_ADDR: "redis:6379"
+      # LAFACING_LLM_BASE_URL / LAFACING_LLM_API_KEY / LAFACING_LLM_MODEL 留空 => mock
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    ports:
+      - "8080:8080"
+    volumes:
+      - lafadata:/data
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on:
+      - lafakingd
+
+volumes:
+  pgdata:
+  caddydata:
+  lafadata:

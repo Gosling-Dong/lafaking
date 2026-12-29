@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>lafaking · 持久化 AI 伙伴工作台</title>
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --ink:#1c1c1c; --muted:#888; --accent:#2456e6; --ok:#0a7d43; --warn:#b3620a; --line:#e5e5e2; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.6 -apple-system,"PingFang SC",sans-serif; }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; }
+  header h1 { font-size:16px; margin:0; }
+  header .tag { color:var(--muted); font-size:12px; }
+  main { max-width:860px; margin:20px auto; padding:0 16px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .row { display:flex; gap:8px; margin-top:10px; }
+  input,select,textarea { border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; flex:1; }
+  button { border:0; background:var(--accent); color:#fff; border-radius:8px; padding:8px 16px; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  button.danger { background:#c22; }
+  button:disabled { opacity:.5; cursor:default; }
+  .step { padding:4px 0; border-bottom:1px dashed var(--line); font-size:13px; }
+  .step:last-child { border-bottom:0; }
+  .k { color:var(--muted); }
+  .approval { border-left:3px solid var(--warn); padding-left:10px; margin:8px 0; }
+  pre { background:#f0f0ee; border-radius:8px; padding:8px 10px; overflow:auto; font-size:12px; white-space:pre-wrap; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:11px; background:#eef2ff; color:var(--accent); }
+  .err { color:#c22; }
+  .ok { color:var(--ok); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🐂 lafaking</h1><span class="tag">持久化 AI 伙伴 · 多租户编排 · P0 骨架</span>
+</header>
+<main>
+  <div class="card">
+    <b>发起任务</b>
+    <div class="row">
+      <select id="bot"></select>
+      <input id="input" placeholder='输入任务；以 "!" 开头触发节点命令（如 !ls）'/>
+      <button id="go">执行</button>
+    </div>
+    <div class="k" style="margin-top:6px">Auto 伙伴自动放行只读操作；Ask 伙伴的危险工具会生成审批卡（下方审批区拍板）。</div>
+  </div>
+
+  <div class="card">
+    <b>待审批 <span id="apCount" class="pill">0</span></b>
+    <div id="approvals"></div>
+    <div class="k" id="apEmpty">暂无待审批事项</div>
+  </div>
+
+  <div class="card">
+    <b>执行证据链</b>
+    <div id="steps"><span class="k">尚无运行记录</span></div>
+  </div>
+</main>
+<script>
+const TOKEN = localStorage.getItem("lafaking_token") || "dev-root";
+const H = { "X-Lafaking-Token": TOKEN, "Content-Type": "application/json" };
+const $ = id => document.getElementById(id);
+
+async function api(method, path, body) {
+  const r = await fetch(path, { method, headers: H, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+
+async function loadBots() {
+  try {
+    const bots = await api("GET", "/api/v1/bots");
+    $("bot").innerHTML = bots.map(b => `<option value="${b.id}">${b.name}（${b.approvalMode}）</option>`).join("");
+  } catch (e) { $("steps").innerHTML = `<span class="err">加载失败：${e.message}（默认 token dev-root）</span>`; }
+}
+
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+async function loadApprovals() {
+  const list = await api("GET", "/api/v1/approvals").catch(() => []);
+  $("apCount").textContent = list.length;
+  $("apEmpty").style.display = list.length ? "none" : "";
+  $("approvals").innerHTML = list.map(a => `
+    <div class="approval" id="ap-${esc(a.approvalId)}">
+      <div><b>${esc(a.botName)}</b> · ${esc(a.summary)}</div>
+      ${a.commandPreview ? `<pre>${esc(a.commandPreview)}</pre>` : ""}
+      <div class="row">
+        <button onclick="decide('${esc(a.approvalId)}',true)">✓ 放行</button>
+        <button class="danger" onclick="decide('${esc(a.approvalId)}',false)">✕ 拒绝</button>
+        <span class="k">过期 ${esc((a.expiresAt||"").slice(11,19))} UTC</span>
+      </div>
+    </div>`).join("");
+}
+
+async function decide(id, approve) {
+  await api("POST", `/api/v1/approvals/${id}/decide`, { approve });
+  document.getElementById("ap-" + id).querySelector(".row").innerHTML =
+    `<span class="${approve ? "ok" : "err"}">已${approve ? "放行" : "拒绝"}（run 继续推进）</span>`;
+  setTimeout(loadApprovals, 500);
+}
+
+async function run() {
+  const btn = $("go"); btn.disabled = true;
+  const bot = $("bot").value, input = $("input").value.trim();
+  $("steps").innerHTML = `<span class="k">运行中…（Ask 审批会阻塞本请求，请在上方拍板）</span>`;
+  try {
+    const res = await api("POST", "/api/v1/runs", { botId: bot, input });
+    renderRun(res);
+  } catch (e) { $("steps").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  btn.disabled = false;
+  loadApprovals();
+}
+
+function renderRun(res) {
+  const rows = (res.steps || []).map(s => {
+    const k = { llm: "思考", tool: "工具", approval: "审批", error: "错误" }[s.kind] || s.kind;
+    let detail = s.text || s.tool || "";
+    if (s.err) detail += ` <span class="err">⚠ ${esc(s.err)}</span>`;
+    if (s.result && typeof s.result === "string") detail += ` → ${esc(s.result)}`;
+    return `<div class="step"><span class="pill">${k}</span> ${esc(detail)}</div>`;
+  }).join("");
+  $("steps").innerHTML = `
+    <div class="step"><span class="k">run ${esc(res.id)} · ${esc(res.stopReason)} · tokens ${res.usage?.inputTokens ?? 0}+${res.usage?.outputTokens ?? 0} · $${(res.costUsd ?? 0).toFixed(4)}</span></div>
+    ${rows}
+    ${res.output ? `<pre>${esc(res.output)}</pre>` : ""}`;
+}
+
+$("go").onclick = run;
+$("input").addEventListener("keydown", e => { if (e.key === "Enter") run(); });
+loadBots(); loadApprovals();
+setInterval(loadApprovals, 3000);
+</script>
+</body>
+</html>
