@@ -34,10 +34,12 @@ func (s *Server) runAgent(spaceID, botID, input, source string) (*RunRecord, err
 	}
 
 	run := s.newRun(spaceID, botID, input)
+	metrics.RunsTotal.Add(1)
 
 	// P1-2: per-bot exclusive execution lease (同一 bot 串行执行)
 	if err := s.leases.AcquireForRun(context.Background(), botID, run.ID); err != nil {
 		if errors.Is(err, lease.ErrBusy) {
+			metrics.LeaseBusyTotal.Add(1)
 			holder, _ := s.leases.BusyHolder(context.Background(), botID)
 			return run, fmt.Errorf("%w (holder=%s)", errBotBusy, holder)
 		}
@@ -56,6 +58,12 @@ func (s *Server) runAgent(spaceID, botID, input, source string) (*RunRecord, err
 	run.StopReason = res.StopReason
 	run.Usage = res.Usage
 	run.CostUSD = res.CostUSD
+	if runErr != nil {
+		metrics.RunsFailed.Add(1)
+	}
+	if res.StopReason == "budget" {
+		metrics.RunsBudgetStopped.Add(1)
+	}
 	s.mu.Lock()
 	s.runs[run.ID] = run
 	s.mu.Unlock()
@@ -112,11 +120,14 @@ func errString(err error) string {
 
 // routineExecutor runs a routine occurrence through the full agent loop.
 func (s *Server) routineExecutor(ctx context.Context, r routine.Routine) error {
+	metrics.RoutineFires.Add(1)
 	rec, err := s.runAgent(r.SpaceID, r.BotID, r.Prompt, "routine:"+r.ID)
 	if err != nil {
+		metrics.RoutineFailures.Add(1)
 		return err
 	}
 	if rec.StopReason == "budget" {
+		metrics.RoutineFailures.Add(1)
 		return fmt.Errorf("run %s stopped by budget: %s", rec.ID, rec.StopReason)
 	}
 	return nil
