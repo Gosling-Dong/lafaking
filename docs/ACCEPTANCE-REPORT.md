@@ -127,3 +127,41 @@ PG 持久化与例程管理 API 的**线上验证**待主机恢复后执行 `bas
 | 沙箱后端切换 | ✅ | `LAFACING_SANDBOX=docker` + `LAFACING_SANDBOX_IMAGE`（daemon 不可达自动回退内存沙箱）；deploy-remote.sh env 默认启用 docker 沙箱 |
 | **冒烟挂死修复** | ✅ | 根因：`go run` 在 `(cd … &)` 子 shell 中启动，`$!` 捕获的是子 shell PID 且 GOPROXY 下载可能长时间无输出 → 修复为**预编译二进制**直启 + 服务早退即报错 + 有界等待（20×0.5s）+ `pkill -f lafakingd-smoke` 精确回收；冒烟 20 项全绿（新增 metrics runs_total≥1 断言） |
 | 回归 | ✅ | `-race` 15 包全绿、vet 干净；PR #6 五项 CI 全绿（5c34fb3c） |
+
+## 12. 全功能测试与最终任务清单（2026-12-30）
+
+### 12.1 全功能测试结果（scripts/functional.sh，50/50 全绿）
+
+真实 LLM（GLM-5.3-Flash）+ devnode 模拟节点 + 全端点断言：
+
+| 功能域 | 断言数 | 覆盖点 |
+|---|---|---|
+| 启动/健康/鉴权 | 4 | health ok、mock=false、坏/无 token 401 |
+| bots/nodes | 2 | 种子 bot、ask/auto 模式 |
+| 真实 LLM agent 循环 | 4 | llm→memory_write→llm completed；**跨 run 记忆回读**（第二轮答出"简洁"） |
+| runs 查询 | 4 | list/get/404/跨空间 403/缺参 400 |
+| 例程生命周期 | 10 | 坏参数 400×2、CRUD、暂停/恢复/改名、routines.json 落盘、删后 404 |
+| 交付物 | 7 | 模板 2 种、card 关联 run、render→fetch→pages list、缺参 400 |
+| 节点配对 | 4 | token 下发、同设备换发新令牌、在线 gauge、nodes 列表 |
+| **审批闭环** | 4 | ask 模式创建审批单、连续 17+ 次拍板、重复拍板幂等、run 到达终态（含 thrashing 熔断验证） |
+| **交棒** | 3 | node→sandbox pull 200 且 copied≥1（metrics 核销）、坏 direction 400、跨 bot 设备 403 |
+| 设备吊销 | 2 | revoke 200、节点下线 |
+| metrics 核销 | 4 | runs_total/approvals_created/decided/handoff_files_copied 计数与实际行为一致 |
+| Web 静态页 | 1 | index 200 |
+
+**结论：服务端未发现真实缺陷**（此轮 7 个失败全为测试脚本自身问题：metrics 文本解析、审批连批循环、终态断言）；拍板幂等（先到先得）与设备换发均为文档化设计语义。回归：gofmt/vet 干净、`-race` 15 包全绿、smoke 20 项全绿。
+
+### 12.2 功能点全景盘点
+
+| 状态 | 功能点 |
+|---|---|
+| ✅ 已实现+已验证 | 协议层（WSS 帧/安全 origin）、网关（配对/frame 路由/revoke 5s/companion-state）、多租户（空间/bot/设备/用户 + token 哈希 + 跨空间 403）、审批（ask/auto/never + TTL + 幂等）、Agent 内核（llm→tool→llm + budget + thrashing 熔断）、记忆（per-bot 持久化 + 跨 run 回读）、沙箱（内存 + Docker provider + SecurityGuard + 一致性套件）、租约（per-bot 互斥 + Redis 切换）、例程（CRUD/暂停/静默窗/重试/持久化恢复/选主）、交付（cards/pages/模板）、交棒（node⇄sandbox + SafePath）、metrics（11 指标）、PG records + RLS（FORCE + 非特权角色）、CLI（16 子命令）、CI 5 jobs、冒烟 20 + 全功能 50 |
+| ⏸ 已实现+待环境 | 181 线上部署验证（主机失联中，恢复后 `bash scripts/deploy-remote.sh` 一键完成）；本机 Docker 一致性（无 docker，CI 已验）；PG RLS 三态（CI TEST_PG_APP_DSN 已验） |
+| ⬜ 未实现（可选方向） | Web UI 增强（例程管理/审批面板/交棒界面）、多副本选主 e2e 自动化（双实例 + Redis）、例程执行历史 API（按 routine 维度查 runs）、官方 mosen-node 深度联调（CI node-pairing 已覆盖基础） |
+
+### 12.3 最终任务清单
+
+1. **⏸ 181 部署验证**（唯一挂起项）：主机恢复后运行 `bash scripts/deploy-remote.sh`（含 LAFACING_PG_DSN、docker 沙箱 env），验证启动三要素 + metrics + 一次真实例程触发
+2. **⬜ Web UI 增强**：例程管理面板、审批队列页、交棒入口（当前 index.html 仅 run 提交）
+3. **⬜ 多副本选主 e2e**：CI 中双 lafakingd + Redis，断言唯一 leader / 接管
+4. **⬜ 例程维度运行历史**：`GET /api/v1/routines/{id}/runs`（server_records 按 source 过滤）
