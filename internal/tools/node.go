@@ -222,6 +222,12 @@ func toStrings(v any) []string {
 		return out
 	case []string:
 		return raw
+	case string:
+		// 模型常把命令拍成单个字符串（如 {"argv":"echo hi"}）；按空白分词兜底
+		if fields := strings.Fields(raw); len(fields) > 0 {
+			return fields
+		}
+		return nil
 	default:
 		return nil
 	}

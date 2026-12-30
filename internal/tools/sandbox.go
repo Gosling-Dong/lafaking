@@ -56,7 +56,7 @@ type SandboxExecuteTool struct {
 
 func (t *SandboxExecuteTool) Name() string { return "sandbox_execute" }
 func (t *SandboxExecuteTool) Description() string {
-	return "execute a command inside this agent's isolated cloud computer (security-guarded)"
+	return "execute a command inside this agent's isolated cloud computer (security-guarded). args: {\"argv\": [\"echo\", \"hi\"]} — argv is an array of strings (argv[0] is the program)"
 }
 func (t *SandboxExecuteTool) Dangerous() bool { return false } // isolated per-agent instance; guard blocks escapes
 func (t *SandboxExecuteTool) Execute(ctx context.Context, args map[string]any) (any, error) {
