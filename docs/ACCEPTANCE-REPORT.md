@@ -165,3 +165,35 @@ PG 持久化与例程管理 API 的**线上验证**待主机恢复后执行 `bas
 2. **⬜ Web UI 增强**：例程管理面板、审批队列页、交棒入口（当前 index.html 仅 run 提交）
 3. **⬜ 多副本选主 e2e**：CI 中双 lafakingd + Redis，断言唯一 leader / 接管
 4. **⬜ 例程维度运行历史**：`GET /api/v1/routines/{id}/runs`（server_records 按 source 过滤）
+
+## 13. 部署验证终章（192.168.0.180，2026-12-30）
+
+> 181 持续离线（ARP incomplete + 22/8090/6379/5432 全超时 + 网关正常 → 主机断电），经用户指示转为部署 **192.168.0.180**（Kylin V10 "nfs"，x86_64）。
+
+### 13.1 180 环境适配与部署
+
+| 项 | 结果 | 说明 |
+|---|---|---|
+| 环境探测 | ✅ | Kylin V10 / x86_64 / docker active；**redis、psql 未安装**；yum 损坏（系统 python 被替换为 3.11.9，dnf 模块缺失） |
+| 依赖方案 | ✅ | **Docker 容器化 PG/Redis**（`lafaking-pg` postgres:16-alpine / `lafaking-redis` redis:7-alpine，restart=always + named volume） |
+| 部署脚本增强 | ✅ | `deploy-remote.sh` 参数化（host/port/凭据 env 覆盖）；依赖检测自动降级：原生 systemctl → docker 容器；远端步骤改为**上传内层脚本执行**（消灭嵌套引号）；expect 增加 timeout 短路（曾因无 timeout 分支挂死 1h47m）；PG 连接统一用**非特权角色 lafaking_app**（超级用户绕过 RLS） |
+| 部署结果 | ✅ | systemd active；`listening on :8090 (mock LLM: false, durable: true)` + `lease store: redis (tick 15s)` + `durable records: postgres` 三要素齐全 |
+
+### 13.2 部署验证全链路（全部通过）
+
+| 验证项 | 结果 |
+|---|---|
+| 健康检查（外部可达） | ✅ `{"status":"ok"}` |
+| 真实 LLM 循环 | ✅ llm→memory_read→memory_write→llm completed |
+| **跨 run 记忆** | ✅ 第二轮答出「部署完成于180服务器」（版本 1，跨会话可读） |
+| **PG 持久化** | ✅ `server_records` 落 run 记录（kind=run, space_ref=sp-1） |
+| **RLS 非特权验证** | ✅ `lafaking_app` 无空间上下文 → 0 行（RLS 真实生效） |
+| **重启恢复** | ✅ `systemctl restart` 后 run 历史从 PG 查回（run-eb479551） |
+| **Docker 沙箱** | ✅ `lafaking-sbx-docker-1` 容器创建并执行 `echo hello-sandbox-180` 输出正确（exit 0） |
+
+### 13.3 部署验证发现的两个真实缺陷（已修复）
+
+1. **`LAFACING_PG_DSN` 从未接线**：`server.Config.PGDSN` 字段存在、server.New() 会用，但 `cmd/lafakingd/main.go` 从未读该环境变量 → **181 上的"PG 持久化"实际一直是内存态**（验收报告 §9/§10 的 PG 项在 181 侧为假阳性；CI 中 TEST_PG_DSN 路径不受影响）。修复：main.go 读取 env + 启动日志增加 `durable: true/false` 显式标注。
+2. **工具参数兼容性**：GLM 常把命令拍成 `{"argv":"echo hi"}`（字符串）而非数组 → `argv is required` 循环重试至 thrashing 熔断。修复：`toStrings` 接受字符串按空白分词兜底 + 工具描述写明 argv 数组格式。修复后 Docker 沙箱执行成功。
+
+> 教训沉淀：环境变量接线类缺陷只能靠**部署后真机验证**暴露（CI 的 TEST_PG_DSN 走测试代码注入，绕过了 main.go）；已记入 docs/DEV-NOTES.md。
