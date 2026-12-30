@@ -114,8 +114,10 @@ sshput /tmp/lafaking-inner.sh /tmp/lafaking-inner.sh
 sshrun "bash /tmp/lafaking-inner.sh"
 
 echo "== 5/6 上传二进制并配置 =="
-sshrun "systemctl stop lafakingd 2>/dev/null; mkdir -p $APP_DIR; echo STOP_OK"
+sshrun "systemctl stop lafakingd 2>/dev/null; mkdir -p $APP_DIR/web; echo STOP_OK"
 sshput /tmp/lafakingd-linux-amd64 "$APP_DIR/lafakingd"
+# Web 控制台静态文件（不传则 `GET /` 404；WorkingDirectory=$APP_DIR 下找 web/）
+sshput "$ROOT/web/index.html" "$APP_DIR/web/index.html"
 
 cat > /tmp/lafaking-inner2.sh <<INNER2
 #!/usr/bin/env bash
